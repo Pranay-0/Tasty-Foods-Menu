@@ -1,0 +1,213 @@
+/* =========================================================
+   Catering menu: stylesheet
+   Part 1: shared basics   Part 2: PUBLIC PAGE   Part 3: ADMIN
+
+   Colour roles
+   Accent    #E86717  buttons, icons, hover states, dashes
+   Primary   #FFDE29  header band, tag chips
+   Secondary #82ED2B  featured-section band, highlights
+   Char      #1F1F1F  headings and body text
+   Cream     #FFFBEA  soft backgrounds (a warm tint of the primary)
+   Ink       #B84A0B  a darker accent, used only for TEXT on light
+                      backgrounds so prices stay easy to read
+   ========================================================= */
+
+:root{
+  --accent:#E86717;--primary:#FFDE29;--secondary:#82ED2B;
+  --char:#1F1F1F;--cream:#FFFBEA;--ink:#B84A0B;
+  --line:#E6DFC8;--rule:rgba(31,31,31,.14);--muted:#5f5a4d;--r:4px;--danger:#a02020;
+}
+
+/* ---------- 1. Shared basics ---------- */
+*{box-sizing:border-box}
+body{margin:0;background:var(--cream);color:var(--char);font:16px/1.6 'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:'Montserrat',system-ui,sans-serif;color:var(--char);margin:0;font-weight:800;line-height:1.15}
+h1{font-size:clamp(1.8rem,5vw,2.6rem)}h2{font-size:1.5rem}
+.icon{width:1.1em;height:1.1em;vertical-align:-.15em;flex:none}
+.wrap{max-width:760px;margin:0 auto;padding:0 20px}
+section{padding:36px 0 8px}
+section>h2{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+section>h2 .icon{color:var(--accent)}
+.note{color:var(--muted);font-size:.9rem;margin:0 0 14px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+
+/* =========================================================
+   2. PUBLIC PAGE
+   ========================================================= */
+body:has(#menu){background:#fff}
+::selection{background:var(--accent);color:var(--char)}
+html{scroll-padding-top:16px}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+
+/* ---------- Header: primary band + striped awning ---------- */
+header.top{position:relative;background:var(--primary);padding:28px 0 30px;text-align:center}
+header.top .brand{
+  display:flex;justify-content:center;align-items:center;
+  width:46px;height:46px;margin:0 auto 10px;border-radius:50%;
+  background:var(--accent);color:#fff;font-size:1.2rem;
+}
+header.top h1{text-transform:uppercase;letter-spacing:.05em;line-height:1.05;font-size:clamp(1.7rem,5vw,2.5rem)}
+header.top .tagline{margin:0;color:var(--char);font-size:1rem;font-weight:500}
+header.top .tagline:empty{display:none}
+header.top .tagline::before{content:"";display:block;width:40px;height:4px;border-radius:2px;background:var(--accent);margin:10px auto}
+header.top #updated{display:inline-block;margin:12px 0 0;padding:3px 14px;font-size:.8rem;color:var(--char);border:1px solid rgba(31,31,31,.35);border-radius:99px}
+header.top #updated:empty{display:none}
+header.top::after{
+  content:"";position:absolute;left:0;right:0;top:100%;height:14px;z-index:2;
+  background:radial-gradient(circle at 14px 0,var(--accent) 13.5px,transparent 14px),
+             radial-gradient(circle at 42px 0,var(--secondary) 13.5px,transparent 14px);
+  background-size:56px 14px;background-repeat:repeat-x;
+}
+
+/* ---------- About paragraph ---------- */
+.about{max-width:62ch;margin:44px auto 0;padding:0 20px;text-align:center;color:var(--char);font-size:1.05rem;white-space:pre-line}
+.about:empty{display:none}
+
+/* ---------- Section tabs ---------- */
+.tabs .wrap{max-width:960px;display:flex;gap:8px;overflow-x:auto;padding-top:30px;padding-bottom:6px;scrollbar-width:none}
+.tabs .wrap::-webkit-scrollbar{display:none}
+.tabs a{
+  flex:none;padding:9px 16px;border:2px solid var(--char);border-radius:99px;color:var(--char);
+  font:700 .74rem/1 'Montserrat',system-ui,sans-serif;text-transform:uppercase;letter-spacing:.07em;
+  text-decoration:none;white-space:nowrap;transition:background .15s,border-color .15s,color .15s;
+}
+.tabs a:first-child{margin-left:auto}.tabs a:last-child{margin-right:auto}
+.tabs a:hover,.tabs a:focus-visible{background:var(--accent);border-color:var(--accent);color:var(--char)}
+
+/* ---------- Menu sections ---------- */
+#menu.wrap{max-width:960px;padding-bottom:24px}
+#menu>.note{padding:48px 0;text-align:center}
+#menu section{padding:52px 0 8px}
+
+#menu section>h2{
+  display:block;text-transform:uppercase;letter-spacing:.04em;line-height:1.1;
+  color:var(--char);font-size:clamp(1.6rem,4.5vw,2.5rem);margin:0 0 6px;
+}
+#menu section>h2::after{content:"";display:block;width:56px;height:5px;border-radius:2px;background:var(--accent);margin-top:12px}
+#menu section>.note{color:var(--muted);font-size:.95rem;font-weight:500;margin:10px 0 6px}
+
+/* Section photo with the title laid over it */
+.section-photo{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:center 40%;background:var(--rule)}
+@media(min-width:600px){.section-photo{aspect-ratio:21/9}}
+@media(min-width:900px){.section-photo{aspect-ratio:3/1}}
+.hero{position:relative;margin:0 0 26px;border-radius:10px;overflow:hidden}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(31,31,31,.82),rgba(31,31,31,0) 65%)}
+#menu .hero h2{position:absolute;z-index:1;left:28px;right:28px;bottom:22px;margin:0;color:#fff;text-shadow:0 1px 12px rgba(0,0,0,.45)}
+#menu .hero h2::after{background:var(--primary)}
+
+/* ---------- Item lists: two columns on desktop ---------- */
+.items{margin-top:6px}
+@media(min-width:800px){.items{column-count:2;column-gap:64px}}
+.items>div{break-inside:avoid}
+#menu .items>div:not(.special){padding:4px 0 12px;border-bottom:1px solid var(--rule)}
+
+.row{display:flex;align-items:baseline;gap:8px;padding:10px 0 4px}
+.row .name{font-weight:600;font-size:1.05rem}
+.row .dots{flex:1;min-width:16px;border-bottom:2px dotted var(--accent);transform:translateY(-4px)}
+.row .price{font-family:'Montserrat',system-ui,sans-serif;font-weight:800;font-size:1.2rem;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.row .unit{font-size:.78rem;font-weight:600;color:var(--muted);margin-left:6px;white-space:nowrap}
+.row.no-price .dots{display:none}
+.desc{margin:0 0 8px;color:var(--muted);font-size:.9rem;line-height:1.5;max-width:52ch}
+.tag{display:inline-block;font-size:.74rem;font-weight:700;background:var(--char);color:var(--primary);padding:2px 9px;border-radius:99px;margin-left:10px;vertical-align:2px}
+.out-row .name,.out-row .price{text-decoration:line-through;opacity:.5}
+.out-row .name .tag{text-decoration:none;display:inline-block;opacity:1}
+
+/* ---------- Featured section: full-width secondary band ---------- */
+#menu section.featured{
+  background:var(--secondary);margin:36px 0 8px;padding:48px 0 32px;
+  box-shadow:0 0 0 100vmax var(--secondary);clip-path:inset(0 -100vmax);
+}
+#menu section.featured>h2::after{background:var(--char)}
+#menu section.featured>.note{color:var(--char)}
+.special{background:#fff;border-radius:8px;padding:8px 20px 12px;margin:0 0 16px}
+.special .row{padding-top:6px}
+.special .row .name{font-weight:700;font-size:1.1rem}
+
+/* ---------- Contact / ordering band ---------- */
+.contact{margin:64px auto 0;padding:40px 0;background:var(--primary);box-shadow:0 0 0 100vmax var(--primary);clip-path:inset(0 -100vmax);text-align:center}
+.contact:empty{display:none}
+.contact h2{text-transform:uppercase;letter-spacing:.04em;font-size:1.5rem;margin-bottom:8px}
+.contact p{margin:0 auto 18px;max-width:52ch}
+.contact .actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.contact .actions a{
+  display:inline-flex;gap:8px;align-items:center;padding:12px 22px;border-radius:99px;
+  background:var(--accent);color:var(--char);font:700 .85rem 'Montserrat',system-ui,sans-serif;
+  text-transform:uppercase;letter-spacing:.06em;text-decoration:none;border:2px solid var(--accent);transition:background .15s,color .15s
+}
+.contact .actions a:hover,.contact .actions a:focus-visible{background:var(--char);border-color:var(--char);color:var(--primary)}
+
+/* ---------- Footer ---------- */
+footer.wrap{max-width:960px}
+footer{
+  margin-top:0;padding:36px 20px;display:flex;flex-wrap:wrap;gap:8px 24px;
+  justify-content:space-between;align-items:center;
+  color:rgba(255,255,255,.75);font-size:.9rem;background:var(--char);
+  box-shadow:0 0 0 100vmax var(--char);clip-path:inset(0 -100vmax);
+}
+footer a{color:#fff;text-decoration:none;border-bottom:2px solid var(--accent);transition:border-color .15s}
+footer a:hover,footer a:focus-visible{border-bottom-color:var(--secondary)}
+
+@media(max-width:560px){
+  header.top{padding:22px 0 24px}
+  #menu .hero h2{left:18px;bottom:16px}
+  footer{justify-content:center;text-align:center}
+}
+
+/* =========================================================
+   3. ADMIN
+   ========================================================= */
+.pic{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.pic img{width:64px;height:64px;object-fit:cover;border-radius:var(--r)}
+.pic input[type=file]{display:none}
+.pic .btn{cursor:pointer;background:transparent;color:var(--char)}
+button,.btn{font:inherit;font-weight:600;cursor:pointer;display:inline-flex;gap:8px;align-items:center;border:1px solid var(--accent);background:var(--accent);color:var(--char);padding:8px 16px;border-radius:var(--r);transition:background .15s,border-color .15s,color .15s}
+button:hover{background:var(--char);border-color:var(--char);color:var(--primary)}
+button.ghost,.btn{background:transparent;color:var(--char);border-color:var(--char)}
+button.ghost:hover,.btn:hover{background:var(--accent);border-color:var(--accent);color:var(--char)}
+button.icon-btn{padding:8px}
+input[type=text],input[type=number],input[type=email],input[type=tel],textarea{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r);background:#fff;color:var(--char)}
+textarea{min-height:90px;resize:vertical}
+input:focus,textarea:focus{outline:3px solid var(--accent);border-color:var(--accent)}
+.bar{position:sticky;top:0;z-index:5;background:var(--primary);border-bottom:3px solid var(--accent);padding:12px 0}
+.bar .wrap{display:flex;gap:16px;align-items:center;justify-content:space-between}
+.status{color:var(--char);font-size:.9rem}.status.err{color:var(--danger);font-weight:600}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:16px;margin:12px 0}
+.field{display:block;margin:10px 0}
+.field>span{display:block;font-size:.8rem;font-weight:700;margin-bottom:4px;text-transform:uppercase;letter-spacing:.04em}
+.field small{display:block;color:var(--muted);margin-top:4px;font-size:.8rem}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+.edit{display:grid;grid-template-columns:1fr 110px 130px;gap:8px;align-items:center;margin:14px 0 0;padding-top:14px;border-top:1px dashed var(--line)}
+.edit .full{grid-column:1/-1}
+.edit .controls{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.edit .controls .spacer{flex:1}
+.chk{display:flex;gap:6px;align-items:center;font-size:.85rem;white-space:nowrap}
+.cat-head{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.opts{display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 10px}
+.hint{color:var(--muted);font-size:.85rem;margin:0 0 6px}
+.add-item{margin-top:14px}
+@media(max-width:560px){.edit{grid-template-columns:1fr 1fr}.edit>:first-child{grid-column:1/-1}.grid2{grid-template-columns:1fr}}
+
+/* ---------- Admin login ---------- */
+.login{display:flex;justify-content:center;padding-top:8vh}
+.login-card{width:100%;max-width:420px;margin:0;padding:36px 32px 28px;text-align:center;border-radius:10px;border-top:5px solid var(--accent);box-shadow:0 10px 30px rgba(31,31,31,.1)}
+.login-badge{display:flex;justify-content:center;align-items:center;width:48px;height:48px;margin:0 auto 14px;border-radius:50%;background:var(--accent);color:#fff;font-size:1.25rem}
+.login-card h2{text-transform:uppercase;letter-spacing:.04em;font-size:1.5rem;display:block;margin:0}
+.login-sub{margin:8px 0 22px;color:var(--muted);font-size:.95rem}
+.pw{position:relative}
+.pw input{width:100%;font:inherit;font-size:1.05rem;background:#fff;color:var(--char);height:52px;padding:0 52px 0 16px;border:1.5px solid var(--line);border-radius:8px;text-align:left}
+.pw input:focus,.pw input:focus-visible{outline:none;border-color:var(--char);box-shadow:0 0 0 1px var(--char)}
+.pw .eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;padding:0;justify-content:center;background:transparent;border:0;color:var(--muted);font-size:1.2rem}
+.pw .eye:hover{background:transparent;color:var(--ink)}
+.pw .eye:focus-visible,.login-btn:focus-visible{outline:2px solid var(--char);outline-offset:2px}
+.login-btn{width:100%;height:50px;margin-top:16px;justify-content:center;border-radius:8px;font:700 .85rem 'Montserrat',system-ui,sans-serif;text-transform:uppercase;letter-spacing:.08em}
+.login-err{min-height:1.4em;margin:14px 0 0}
+.login-card .login-err{text-align:center}
+.login-back{display:inline-flex;gap:8px;align-items:center;margin-top:18px;padding:8px 14px;border-radius:99px;color:var(--char);font-weight:600;font-size:.95rem;text-decoration:none;transition:background .15s}
+.login-back:hover{background:var(--primary)}
+
+/* ---------- Editor validation ---------- */
+input.invalid,input.invalid:focus,textarea.invalid{border-color:var(--danger);outline-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:disabled:hover{background:var(--accent);border-color:var(--accent);color:var(--char)}
+button.ghost:disabled:hover{background:transparent;color:var(--char);border-color:var(--char)}
+.bar .status{text-align:right;line-height:1.3}

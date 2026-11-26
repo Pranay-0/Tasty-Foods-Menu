@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Menu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+  <header class="top">
+    <div class="wrap">
+      <div class="brand" id="brand"></div>
+      <h1 id="title"></h1>
+      <p class="tagline" id="tagline"></p>
+      <p id="updated"></p>
+    </div>
+  </header>
+
+  <p class="about" id="about"></p>
+
+  <main class="wrap" id="menu">
+    <p class="note">Loading menu…</p>
+  </main>
+
+  <div class="wrap contact" id="contact"></div>
+
+  <footer class="wrap">
+    <span id="copyright"></span>
+    <a href="/admin/">Admin Login</a>
+  </footer>
+
+  <script src="/app.js"></script>
+  <script>
+    let currency = 'R';
+
+    // One photo per section (chosen by the owner in the editor).
+    function sectionPhoto(imageId, title) {
+      return el('img', { class: 'section-photo', src: '/api/img/' + imageId, alt: title, loading: 'lazy' });
+    }
+
+    // "Chicken platter ........ R250.00 serves 10", struck through if sold out.
+    function priceRow(item) {
+      const hasPrice = item.price != null;
+      const priceBits = [];
+      if (hasPrice) priceBits.push(el('span', { class: 'price' }, money(item.price, currency)));
+      if (item.unit) priceBits.push(el('span', { class: 'unit' }, item.unit));
+
+      return el('div', { class: 'row' + (item.soldOut ? ' out-row' : '') + (priceBits.length ? '' : ' no-price') },
+        el('span', { class: 'name' },
+          item.name,
+          item.soldOut ? el('span', { class: 'tag' }, 'Sold out') : null
+        ),
+        el('span', { class: 'dots' }),
+        ...priceBits
+      );
+    }
+
+    const description = item => item.description ? el('p', { class: 'desc' }, item.description) : null;
+
+    const renderItem = item => el('div', {}, priceRow(item), description(item));
+    const renderFeatured = item => el('div', { class: 'special' }, priceRow(item), description(item));
+
+    // One section: optional photo (with the title over it), note, then items.
+    function menuSection(section) {
+      const items = section.items.filter(i => i.name);
+      if (!items.length) return null;
+
+      const heading = el('h2', {}, section.name);
+      return el('section', { id: slugify(section.name), class: section.featured ? 'featured' : '' },
+        section.image ? el('div', { class: 'hero' }, sectionPhoto(section.image, section.name), heading) : heading,
+        section.note ? el('p', { class: 'note' }, section.note) : null,
+        el('div', { class: 'items' }, ...items.map(section.featured ? renderFeatured : renderItem))
+      );
+    }
+
+    // Row of pill links that jump to each section.
+    function buildTabs(sections) {
+      document.querySelector('.tabs')?.remove();
+      if (sections.length < 2) return;
+      const links = sections.map(sec => el('a', { href: '#' + sec.id }, sec.querySelector('h2').textContent));
+      const nav = el('nav', { class: 'tabs', 'aria-label': 'Menu sections' }, el('div', { class: 'wrap' }, ...links));
+      document.getElementById('about').after(nav);
+    }
+
+    // "Order with us" band: only shows the buttons the owner filled in.
+    function buildContact(menu) {
+      const box = document.getElementById('contact');
+      const actions = [];
+      if (menu.whatsapp) actions.push(el('a', { href: 'https://wa.me/' + menu.whatsapp, target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp'));
+      if (menu.phone) actions.push(el('a', { href: 'tel:' + menu.phone.replace(/[^+\d]/g, '') }, icon('phone'), 'Call'));
+      if (menu.email) actions.push(el('a', { href: 'mailto:' + menu.email }, icon('mail'), 'Email'));
+
+      if (!actions.length && !menu.orderNote) { box.replaceChildren(); return; }
+      box.replaceChildren(
+        el('h2', {}, 'Place an order'),
+        menu.orderNote ? el('p', {}, menu.orderNote) : null,
+        actions.length ? el('div', { class: 'actions' }, ...actions) : null
+      );
+    }
+
+    function renderMenu(menu) {
+      currency = menu.currency || '';
+      const name = menu.siteName || 'Menu';
+
+      document.title = name + ' | Menu';
+      document.getElementById('brand').append(icon('utensils'));
+      document.getElementById('title').textContent = name;
+      document.getElementById('tagline').textContent = menu.tagline || '';
+      document.getElementById('about').textContent = menu.about || '';
+      document.getElementById('copyright').textContent = '© ' + name + ' ' + new Date().getFullYear();
+
+      if (menu.updated) {
+        const date = new Date(menu.updated).toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' });
+        document.getElementById('updated').textContent = 'Updated ' + date;
+      }
+
+      const sections = (menu.sections || []).map(menuSection).filter(Boolean);
+      document.getElementById('menu').replaceChildren(
+        ...(sections.length ? sections : [el('p', { class: 'note' }, 'The menu is being updated. Please check back soon.')])
+      );
+      buildTabs(sections);
+      buildContact(menu);
+    }
+
+    fetch('/api/menu')
+      .then(response => response.json())
+      .then(renderMenu)
+      .catch(() => {
+        document.getElementById('menu').replaceChildren(
+          el('p', { class: 'note' }, 'The menu could not be loaded. Please refresh.')
+        );
+      });
+  </script>
+</body>
+</html>

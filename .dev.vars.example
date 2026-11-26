@@ -1,0 +1,4 @@
+# Copy this file to ".dev.vars" (same folder) for LOCAL testing only.
+# These are NOT used on the live site: set those with `npx wrangler secret put`.
+ADMIN_PASSWORD=choose-a-long-password-here
+SESSION_SECRET=paste-a-long-random-string-here

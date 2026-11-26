@@ -1,0 +1,11 @@
+{
+  // The name becomes your address: https://<name>.<your-subdomain>.workers.dev
+  "name": "tasty-foods",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-09-01",
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
+  "kv_namespaces": [
+    // Replace the id with the one printed by: npx wrangler kv namespace create MENU
+    { "binding": "MENU", "id": "ad0da1279998454da4244f49809fec91" }
+  ]
+}

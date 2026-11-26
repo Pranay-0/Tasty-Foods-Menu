@@ -1,0 +1,13 @@
+{
+  "name": "home-catering-menu",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Free-to-run menu site with a password-protected admin editor, on Cloudflare Workers + KV",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

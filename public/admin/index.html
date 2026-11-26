@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Menu editor</title>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+  <div class="bar">
+    <div class="wrap">
+      <h3>Menu editor</h3>
+      <div style="display:flex;gap:16px;align-items:center">
+        <span class="status" id="status"></span>
+        <button id="save"></button>
+      </div>
+    </div>
+  </div>
+
+  <main class="wrap" id="app" style="padding-bottom:80px"></main>
+
+  <script src="/app.js"></script>
+  <script>
+    // =========================================================
+    // Limits (keep in sync with LIMITS in src/worker.js)
+    // =========================================================
+
+    const LIMIT = {
+      siteName: 60, tagline: 120, about: 600, currency: 4, orderNote: 200,
+      email: 120, phone: 30,
+      name: 60, sectionNote: 200, unit: 40, description: 200, password: 256,
+      maxPrice: 1000000,
+      sections: 40, items: 100,
+      photoInputMB: 15,          // biggest photo we'll even try to open
+      photoMinWidth: 100,        // smaller than this looks blurry on the menu
+      photoMaxBytes: 550 * 1024, // after shrinking (server allows 600 KB)
+    };
+    const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+    // =========================================================
+    // State and page elements
+    // =========================================================
+
+    let menu;          // the whole menu, loaded from the server and edited in place
+    let checks = [];   // one { input, test } per validated field, rebuilt by draw()
+    let saving = false;
+    let dirty = false;
+
+    const app      = document.getElementById('app');
+    const statusEl = document.getElementById('status');
+    const saveBtn  = document.getElementById('save');
+
+    saveBtn.append(icon('save'), 'Save changes');
+
+    function setStatus(text, isError = false) {
+      statusEl.className = 'status' + (isError ? ' err' : '');
+      statusEl.textContent = text;
+    }
+
+    function markUnsaved() {
+      dirty = true;
+      setStatus('Unsaved changes');
+    }
+
+    // Warn before leaving the page with unsaved edits.
+    window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+    // =========================================================
+    // Form helpers. Each edits `obj[key]` directly as you type.
+    // Every validated field registers a check; Save runs them all.
+    // =========================================================
+
+    function clearInvalid(input) {
+      input.setCustomValidity('');
+      input.classList.remove('invalid');
+    }
+
+    // rules: { max, required: 'message', extra: value => 'message' | '' }
+    function textInput(obj, key, placeholder, rules = {}, tag = 'input') {
+      const input = el(tag, {
+        ...(tag === 'input' ? { type: rules.type || 'text' } : {}),
+        placeholder,
+        value: obj[key] ?? '',
+        maxLength: rules.max,
+        autocomplete: 'off',
+        ariaLabel: placeholder,
+        oninput: e => { obj[key] = e.target.value; clearInvalid(input); markUnsaved(); },
+      });
+
+      checks.push({
+        input,
+        test: () => {
+          const value = String(obj[key] ?? '').trim();
+          if (rules.required && !value) return rules.required;
+          if (rules.max && value.length > rules.max) return `Keep this under ${rules.max} characters`;
+          return rules.extra ? rules.extra(value) : '';
+        },
+      });
+      return input;
+    }
+
+    // A text field with a small label above it (and optional help text below).
+    function field(label, input, help) {
+      return el('label', { class: 'field' }, el('span', {}, label), input, help ? el('small', {}, help) : null);
+    }
+
+    // Prices are optional: blank means "no price shown".
+    function priceError(value, badInput) {
+      if (badInput) return 'Enter a number, like 38 or 38.50';
+      if (value == null || Number.isNaN(value)) return '';
+      if (value < 0) return "Price can't be negative";
+      if (value > LIMIT.maxPrice) return `Price can't be more than ${LIMIT.maxPrice}`;
+      if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-6) return 'Use at most 2 decimal places';
+      return '';
+    }
+
+    function numberInput(obj, key, placeholder) {
+      const input = el('input', {
+        type: 'number',
+        placeholder,
+        value: obj[key] ?? '',
+        step: '0.01',
+        min: '0',
+        max: String(LIMIT.maxPrice),
+        inputMode: 'decimal',
+        ariaLabel: placeholder,
+        onkeydown: e => { if (['e', 'E', '+', '-'].includes(e.key)) e.preventDefault(); },
+        oninput: e => {
+          obj[key] = e.target.value === '' ? null : Number(e.target.value);
+          clearInvalid(input);
+          markUnsaved();
+        },
+      });
+
+      checks.push({ input, test: () => priceError(obj[key], input.validity.badInput) });
+      return input;
+    }
+
+    function checkbox(obj, key, label) {
+      return el('label', { class: 'chk' },
+        el('input', {
+          type: 'checkbox',
+          checked: !!obj[key],
+          onchange: e => { obj[key] = e.target.checked; markUnsaved(); },
+        }),
+        label
+      );
+    }
+
+    function iconButton(iconName, title, onclick, disabled = false) {
+      return el('button', { class: 'ghost icon-btn', title, ariaLabel: title, disabled, onclick }, icon(iconName));
+    }
+
+    // Trash button. `removeFromList` should remove the thing from its array.
+    const removeButton = removeFromList =>
+      iconButton('trash', 'Remove', () => { removeFromList(); markUnsaved(); draw(); });
+
+    // Up / down arrows that swap a row with its neighbour.
+    function moveButtons(list, index) {
+      const move = by => () => {
+        [list[index], list[index + by]] = [list[index + by], list[index]];
+        markUnsaved(); draw();
+      };
+      return [
+        iconButton('up', 'Move up', move(-1), index === 0),
+        iconButton('down', 'Move down', move(1), index === list.length - 1),
+      ];
+    }
+
+    // "+ Add something" button. `limitMessage` (if set) disables it.
+    function addButton(label, addToList, limitMessage = '', extraClass = '') {
+      return el('button', {
+        class: ('ghost ' + extraClass).trim(),
+        disabled: !!limitMessage,
+        title: limitMessage,
+        onclick: () => { addToList(); markUnsaved(); draw(); },
+      }, icon('plus'), label);
+    }
+
+    // Runs every check, marks bad fields, and shows the browser's own bubble on the first one.
+    function runChecks() {
+      let count = 0, first = null;
+      for (const { input, test } of checks) {
+        const message = test();
+        input.setCustomValidity(message);
+        input.classList.toggle('invalid', !!message);
+        if (message) { count++; first ||= input; }
+      }
+      if (first) {
+        first.scrollIntoView({ block: 'center' });
+        first.focus({ preventScroll: true });
+        first.reportValidity();
+      }
+      return count;
+    }
+
+    // Rows the owner added but never filled in are quietly dropped on save.
+    function pruneBlankRows() {
+      const blank = row => !String(row.name ?? '').trim() && !String(row.description ?? '').trim()
+        && !String(row.unit ?? '').trim() && row.price == null;
+      const before = JSON.stringify(menu);
+      menu.sections.forEach(section => { section.items = section.items.filter(row => !blank(row)); });
+      return before !== JSON.stringify(menu);
+    }
+
+    // =========================================================
+    // Photos: validate, shrink in the browser, upload, remember the id
+    // =========================================================
+
+    const canvasToJpeg = (canvas, quality) =>
+      new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+
+    // Checks the file, resizes to max 900px and converts to JPEG under the size limit.
+    async function shrinkImage(file) {
+      if (!PHOTO_TYPES.includes(file.type)) throw new Error('Use a JPEG, PNG or WebP photo');
+      if (file.size > LIMIT.photoInputMB * 1024 * 1024) {
+        throw new Error(`That photo is too big (max ${LIMIT.photoInputMB} MB)`);
+      }
+
+      let bitmap;
+      try { bitmap = await createImageBitmap(file); }
+      catch { throw new Error("That file couldn't be read as a photo"); }
+
+      try {
+        if (bitmap.width < LIMIT.photoMinWidth) {
+          throw new Error(`That photo is too small (at least ${LIMIT.photoMinWidth}px wide)`);
+        }
+
+        let scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+
+        // Try a few sizes and qualities until it fits the size limit.
+        for (let attempt = 0; attempt < 4; attempt++) {
+          canvas.width  = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          ctx.fillStyle = '#fff'; // PNGs with see-through areas would turn black as JPEG
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+          for (const quality of [0.8, 0.65, 0.5]) {
+            const blob = await canvasToJpeg(canvas, quality);
+            if (blob && blob.size <= LIMIT.photoMaxBytes) return blob;
+          }
+          scale *= 0.8;
+        }
+        throw new Error("Couldn't shrink that photo enough. Try a simpler one");
+      } finally {
+        bitmap.close();
+      }
+    }
+
+    // Sends the photo to the server, returns the new image id.
+    async function uploadPhoto(file) {
+      const blob = await shrinkImage(file);
+
+      let response;
+      try {
+        response = await fetch('/api/admin/upload', {
+          method: 'POST',
+          headers: { 'content-type': 'image/jpeg' },
+          body: blob,
+        });
+      } catch {
+        throw new Error('Could not reach the server');
+      }
+
+      let data = {};
+      try { data = await response.json(); } catch {}
+
+      if (response.status === 401) throw new Error('Please sign in again');
+      if (!response.ok) throw new Error(data.error || 'Upload failed');
+      if (!data.id) throw new Error('Upload failed');
+      return data.id;
+    }
+
+    // Photo control for a whole section. `obj[key]` holds the image id.
+    function photoPicker(obj, key = 'image') {
+      const fileInput = el('input', {
+        type: 'file',
+        accept: PHOTO_TYPES.join(','),
+        onchange: async e => {
+          const file = e.target.files[0];
+          e.target.value = ''; // lets the same file be picked again after an error
+          if (!file) return;
+
+          setStatus('Uploading photo…');
+          try {
+            obj[key] = await uploadPhoto(file);
+            markUnsaved();
+            setStatus('Photo added. Remember to save changes.');
+            draw();
+          } catch (err) {
+            setStatus('Photo error: ' + err.message, true);
+            if (/sign in/i.test(err.message)) showLogin();
+          }
+        },
+      });
+
+      return el('div', { class: 'pic' },
+        obj[key] ? el('img', { src: '/api/img/' + obj[key], alt: '' }) : null,
+        el('label', { class: 'btn' }, icon('image'), obj[key] ? 'Change section photo' : 'Add section photo', fileInput),
+        obj[key] ? iconButton('trash', 'Remove photo', () => { obj[key] = ''; markUnsaved(); draw(); }) : null
+      );
+    }
+
+    // =========================================================
+    // The editor sections
+    // =========================================================
+
+    const nameRules = { max: LIMIT.name, required: 'Enter a name' };
+    const descRules = { max: LIMIT.description };
+
+    function settingsSection() {
+      const contactCheck = {
+        phone: v => (v && !/^[+0-9 ()-]+$/.test(v)) ? 'Use digits, spaces, + ( ) and - only' : '',
+        whatsapp: v => {
+          const digits = v.replace(/\D/g, '');
+          return (v && (digits.length < 7 || digits.length > 15)) ? 'Include the country code, e.g. 27821234567' : '';
+        },
+        email: v => (v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) ? 'That email address does not look right' : '',
+      };
+
+      return el('section', {},
+        el('h2', {}, 'Business details'),
+        el('div', { class: 'card' },
+          field('Business name', textInput(menu, 'siteName', 'Business name', { max: LIMIT.siteName, required: 'Enter your business name' })),
+          field('Tagline', textInput(menu, 'tagline', 'e.g. Home-cooked food for every occasion', { max: LIMIT.tagline })),
+          field('About (optional)', textInput(menu, 'about', 'A short welcome or description shown under the header', { max: LIMIT.about }, 'textarea')),
+          field('Currency symbol', textInput(menu, 'currency', 'R', { max: LIMIT.currency }), 'Shown before every price, e.g. R, $, £. Leave blank for none.')
+        ),
+        el('h2', { style: 'margin-top:28px' }, 'Ordering & contact'),
+        el('p', { class: 'hint' }, 'Fill in any of these and a "Place an order" section appears at the bottom of the menu. Leave all blank to hide it.'),
+        el('div', { class: 'card' },
+          field('Ordering note', textInput(menu, 'orderNote', 'e.g. Orders need 48 hours notice', { max: LIMIT.orderNote })),
+          el('div', { class: 'grid2' },
+            field('WhatsApp number', textInput(menu, 'whatsapp', '27821234567', { max: LIMIT.phone, extra: contactCheck.whatsapp }), 'With country code, no + needed'),
+            field('Phone number', textInput(menu, 'phone', '082 123 4567', { max: LIMIT.phone, extra: contactCheck.phone }))
+          ),
+          field('Email', textInput(menu, 'email', 'orders@example.com', { max: LIMIT.email, extra: contactCheck.email }))
+        ),
+        el('h2', { style: 'margin-top:28px' }, 'Menu sections'),
+        el('p', { class: 'hint' }, 'Create as many sections as you like (Platters, Desserts, Party packs...) and arrange them with the arrows. Visitors see them in this order.')
+      );
+    }
+
+    // Section names become page anchors, so they must be distinct.
+    function sectionNameProblem(name) {
+      const slug = slugify(name);
+      if (!/[a-z0-9]/.test(slug.slice(2))) return 'Use at least one letter or number';
+      const same = menu.sections.filter(s => slugify(String(s.name ?? '').trim()) === slug).length;
+      return same > 1 ? 'Two sections have the same name' : '';
+    }
+
+    // One item row inside a section.
+    function itemRow(section, item, index) {
+      return el('div', { class: 'edit' },
+        textInput(item, 'name', 'Item name', nameRules),
+        numberInput(item, 'price', 'Price'),
+        textInput(item, 'unit', 'e.g. serves 10', { max: LIMIT.unit }),
+        el('div', { class: 'full' }, textInput(item, 'description', 'Short description (optional)', descRules)),
+        el('div', { class: 'controls' },
+          checkbox(item, 'soldOut', 'Sold out'),
+          checkbox(item, 'hidden', 'Hide from menu'),
+          el('span', { class: 'spacer' }),
+          ...moveButtons(section.items, index),
+          removeButton(() => section.items.splice(index, 1))
+        )
+      );
+    }
+
+    function sectionCard(section, index) {
+      return el('div', { class: 'card' },
+        el('div', { class: 'cat-head' },
+          textInput(section, 'name', 'Section name', {
+            max: LIMIT.name, required: 'Give this section a name', extra: sectionNameProblem,
+          }),
+          ...moveButtons(menu.sections, index),
+          removeButton(() => {
+            if (!section.items.length || confirm(`Delete the section "${section.name || 'Untitled'}" and all its items?`)) {
+              menu.sections.splice(index, 1);
+            }
+          })
+        ),
+        textInput(section, 'note', 'Short note under the title (optional)', { max: LIMIT.sectionNote }),
+        el('div', { class: 'opts' },
+          checkbox(section, 'featured', 'Feature this section (coloured band)'),
+          checkbox(section, 'hidden', 'Hide whole section')
+        ),
+        photoPicker(section, 'image'),
+        ...section.items.map((item, i) => itemRow(section, item, i)),
+        addButton('Add item', () => section.items.push({ name: '', price: null, unit: '', description: '', soldOut: false, hidden: false }),
+          section.items.length >= LIMIT.items ? `Maximum of ${LIMIT.items} items per section` : '', 'add-item')
+      );
+    }
+
+    // Rebuild the whole editor from the current `menu`.
+    function draw() {
+      checks = [];
+      app.replaceChildren(
+        settingsSection(),
+        ...menu.sections.map(sectionCard),
+        addButton('Add section',
+          () => menu.sections.push({ name: 'New section', note: '', image: '', featured: false, hidden: false, items: [] }),
+          menu.sections.length >= LIMIT.sections ? `Maximum of ${LIMIT.sections} sections` : '')
+      );
+    }
+
+    // =========================================================
+    // Loading and saving
+    // =========================================================
+
+    function loadMenu() {
+      saveBtn.style.display = '';
+      signOutBtn.style.display = '';
+      setStatus('');
+
+      fetch('/api/admin/menu')
+        .then(response => { if (!response.ok) throw new Error(); return response.json(); })
+        .then(data => {
+          menu = data && typeof data === 'object' ? data : {};
+          menu.siteName ??= 'My Catering';
+          menu.tagline  ??= '';
+          menu.about    ??= '';
+          menu.currency ??= 'R';
+          menu.phone    ??= '';
+          menu.whatsapp ??= '';
+          menu.email    ??= '';
+          menu.orderNote ??= '';
+          menu.sections ??= [];
+          menu.sections.forEach(section => {
+            section.note ??= '';
+            section.image ??= '';
+            section.items ??= [];
+            section.items.forEach(item => { item.unit ??= ''; item.description ??= ''; });
+          });
+          dirty = false;
+          draw();
+        })
+        .catch(() => setStatus('Could not load the menu. Refresh the page.', true));
+    }
+
+    async function saveMenu() {
+      if (saving || !menu) return;
+
+      if (pruneBlankRows()) draw(); // forget empty rows, then check what's left
+
+      const problems = runChecks();
+      if (problems) {
+        setStatus(`Fix the ${problems} highlighted field${problems > 1 ? 's' : ''} before saving`, true);
+        return;
+      }
+
+      saving = true;
+      saveBtn.disabled = true;
+      setStatus('Saving…');
+
+      try {
+        let response;
+        try {
+          response = await fetch('/api/admin/menu', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(menu),
+          });
+        } catch {
+          throw new Error('Could not reach the server');
+        }
+
+        let data = {};
+        try { data = await response.json(); } catch {}
+        if (response.status === 401) throw new Error('Please sign in again');
+        if (!response.ok) throw new Error(data.error || `Error ${response.status}`);
+
+        dirty = false;
+        setStatus('Saved. The menu is live.');
+      } catch (err) {
+        setStatus('Could not save: ' + err.message, true);
+        if (/sign in/i.test(err.message)) showLogin();
+      } finally {
+        saving = false;
+        saveBtn.disabled = false;
+      }
+    }
+
+    saveBtn.onclick = saveMenu;
+
+    // =========================================================
+    // Sign in / sign out
+    // =========================================================
+
+    function showLogin(message) {
+      saveBtn.style.display = 'none';
+      signOutBtn.style.display = 'none';
+      setStatus('');
+
+      let busy = false;
+
+      const errorEl = el('p', { class: 'status err login-err', role: 'alert' }, message || '');
+
+      const passwordInput = el('input', {
+        type: 'password',
+        placeholder: 'Password',
+        ariaLabel: 'Password',
+        autocomplete: 'current-password',
+        maxLength: LIMIT.password,
+        onkeydown: e => { if (e.key === 'Enter') submit(); },
+        oninput: () => { errorEl.textContent = ''; },
+      });
+
+      const eyeBtn = el('button', {
+        type: 'button',
+        class: 'eye',
+        title: 'Show password',
+        ariaLabel: 'Show password',
+        onclick: () => {
+          const show = passwordInput.type === 'password';
+          passwordInput.type = show ? 'text' : 'password';
+          eyeBtn.replaceChildren(icon(show ? 'eyeoff' : 'eye'));
+          eyeBtn.title = eyeBtn.ariaLabel = show ? 'Hide password' : 'Show password';
+          passwordInput.focus();
+        },
+      }, icon('eye'));
+
+      const signInBtn = el('button', { class: 'login-btn', onclick: () => submit() }, 'Sign in');
+
+      async function submit() {
+        if (busy) return;
+        if (!passwordInput.value) {
+          errorEl.textContent = 'Enter your password';
+          passwordInput.focus();
+          return;
+        }
+
+        busy = true;
+        signInBtn.disabled = true;
+        signInBtn.textContent = 'Signing in…';
+        errorEl.textContent = '';
+
+        try {
+          let response;
+          try {
+            response = await fetch('/api/login', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ password: passwordInput.value }),
+            });
+          } catch {
+            throw new Error('Could not reach the server');
+          }
+
+          if (response.ok) { loadMenu(); return; }
+
+          let data = {};
+          try { data = await response.json(); } catch {}
+          throw new Error(data.error || 'Could not sign in');
+        } catch (err) {
+          errorEl.textContent = err.message;
+          passwordInput.select();
+        } finally {
+          busy = false;
+          signInBtn.disabled = false;
+          signInBtn.textContent = 'Sign in';
+        }
+      }
+
+      app.replaceChildren(
+        el('section', { class: 'login' },
+          el('div', { class: 'card login-card' },
+            el('div', { class: 'login-badge' }, icon('lock')),
+            el('h2', {}, 'Owner sign in'),
+            el('p', { class: 'login-sub' }, 'Enter your password to edit the menu.'),
+            el('div', { class: 'pw' }, passwordInput, eyeBtn),
+            signInBtn,
+            errorEl,
+            el('a', { class: 'login-back', href: '/' }, icon('back'), 'Back to public menu')
+          )
+        )
+      );
+      passwordInput.focus();
+    }
+
+    const signOutBtn = el('button', {
+      class: 'ghost',
+      onclick: async () => {
+        dirty = false;
+        try {
+          await fetch('/api/logout', { method: 'POST' });
+        } catch (err) {
+          console.error('Logout request failed:', err);
+        } finally {
+          window.location.href = '/';
+        }
+      },
+    }, 'Sign out');
+
+    saveBtn.before(signOutBtn);
+
+    // On page load: if we already have a valid session, go straight to the editor.
+    fetch('/api/session')
+      .then(response => response.ok ? loadMenu() : showLogin())
+      .catch(() => showLogin('Could not reach the server'));
+  </script>
+</body>
+</html>
