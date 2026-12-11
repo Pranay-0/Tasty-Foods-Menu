@@ -152,7 +152,7 @@ You're live. Send mum the `/admin/` link and the password (through a different c
 | **Sold out** | Shows the item crossed out with a "Sold out" tag. |
 | **Hide from menu** | Removes the item from the public menu (the server never sends hidden items to the public). |
 | **Customer orders** | Customers add priced items to a cart, select a collection time at least 24 hours ahead, and submit their name, phone and optional note. The site does not take payment. |
-| **Orders** | Review today's and recent orders, update each status, call the customer, or open a kitchen print view. The list refreshes every 45 seconds while open. |
+| **Orders** | Orders open by default in a compact list. Tap an order to see its details, copy the full order to the clipboard, or update its status. The list refreshes every 45 seconds while open. |
 
 Empty rows are quietly dropped when you save. The page warns you if you try to leave with unsaved changes.
 

@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#ffde29">
-  <title>Menu editor</title>
+  <title>Owner dashboard</title>
   <link rel="manifest" href="/admin.webmanifest">
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body class="admin-page">
 
   <div class="bar">
     <div class="wrap">
-      <h3>Menu editor</h3>
+      <h3>Owner dashboard</h3>
       <div class="bar-actions">
         <span class="status" id="status"></span>
         <button id="save"></button>
@@ -23,13 +23,12 @@
   </div>
 
   <nav class="admin-tabs wrap" id="admin-tabs" aria-label="Admin pages" hidden>
-    <button type="button" class="active" data-panel="menu">Menu</button>
-    <button type="button" data-panel="orders">Orders</button>
+    <button type="button" class="active" data-panel="orders">Orders</button>
+    <button type="button" data-panel="menu">Menu</button>
   </nav>
 
   <main class="wrap" id="app" style="padding-bottom:80px"></main>
   <main class="wrap orders-app" id="orders-app" style="padding-bottom:80px" hidden></main>
-  <main class="wrap print-app" id="print-app" hidden></main>
 
   <script src="/app.js"></script>
   <script>
@@ -61,13 +60,13 @@
 
     const app      = document.getElementById('app');
     const ordersApp = document.getElementById('orders-app');
-    const printApp = document.getElementById('print-app');
     const adminTabs = document.getElementById('admin-tabs');
     const statusEl = document.getElementById('status');
     const saveBtn  = document.getElementById('save');
     let orderPoll;
     let ordersLoading = false;
     let currentOrders = [];
+    const expandedOrderIds = new Set();
     let selectedOrderDay = new Date().toISOString().slice(0, 10);
 
     saveBtn.append(icon('save'), 'Save changes');
@@ -430,7 +429,6 @@
     function showPanel(panel) {
       app.hidden = panel !== 'menu';
       ordersApp.hidden = panel !== 'orders';
-      printApp.hidden = true;
       adminTabs.hidden = false;
       adminTabs.querySelectorAll('button').forEach(button => {
         button.classList.toggle('active', button.dataset.panel === panel);
@@ -481,6 +479,7 @@
     }
 
     function orderCard(order) {
+      const placed = new Date(order.createdAt);
       const items = el('ul', { class: 'order-items' },
         ...order.items.map(item => el('li', {},
           `${item.quantity} × ${item.name} — ${money(item.price, order.currency)}`
@@ -496,29 +495,76 @@
         }, label))
       );
       const phone = order.phone.replace(/[^+0-9]/g, '');
-      return el('article', { class: 'card order-card' },
-        el('div', { class: 'order-heading' },
-          el('div', {}, el('h3', {}, `Order ${order.reference}`), el('p', { class: 'hint' }, `Placed ${formatOrderDate(order.createdAt)}`)),
-          el('span', { class: `order-badge status-${order.status}` }, ORDER_STATUS_LABELS[order.status] || order.status)
+      const copyButton = el('button', {
+        type: 'button',
+        class: 'btn copy-order',
+        onclick: () => copyOrderInfo(order, copyButton),
+      }, 'Copy order info');
+      return el('details', {
+        class: 'card order-card',
+        open: expandedOrderIds.has(order.id),
+        ontoggle: event => {
+          if (event.currentTarget.open) expandedOrderIds.add(order.id);
+          else expandedOrderIds.delete(order.id);
+        },
+      },
+        el('summary', { class: 'order-summary' },
+          el('strong', { class: 'order-reference' }, `#${order.reference}`),
+          el('span', { class: 'order-customer' }, order.name),
+          el('span', { class: 'order-placed' },
+            `${placed.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric' })} · ${placed.toLocaleTimeString('en-ZA', { hour: 'numeric', minute: '2-digit' })}`
+          ),
+          el('span', { class: `order-badge status-${order.status}` }, ORDER_STATUS_LABELS[order.status] || order.status),
+          el('span', { class: 'order-chevron', ariaHidden: 'true' })
         ),
-        el('div', { class: 'order-details' },
-          el('p', {}, el('strong', {}, 'Customer: '), order.name),
-          el('p', {}, el('strong', {}, 'Phone: '), el('a', { href: `tel:${phone}` }, order.phone)),
-          el('p', {}, el('strong', {}, 'Collection: '), formatOrderDate(order.requestedAt))
+        el('div', { class: 'order-expanded' },
+          el('div', { class: 'order-details' },
+            el('p', {}, el('strong', {}, 'Placed: '), formatOrderDate(order.createdAt)),
+            el('p', {}, el('strong', {}, 'Customer: '), order.name),
+            el('p', {}, el('strong', {}, 'Phone: '), el('a', { href: `tel:${phone}` }, order.phone)),
+            el('p', {}, el('strong', {}, 'Collection: '), formatOrderDate(order.requestedAt))
+          ),
+          items,
+          order.note ? el('p', { class: 'order-note' }, el('strong', {}, 'Note: '), order.note) : null,
+          el('div', { class: 'order-footer' },
+            el('strong', { class: 'order-total' }, `Total ${money(order.total, order.currency)}`),
+            copyButton
+          ),
+          statuses
         ),
-        items,
-        order.note ? el('p', { class: 'order-note' }, el('strong', {}, 'Note: '), order.note) : null,
-        el('div', { class: 'order-footer' },
-          el('strong', { class: 'order-total' }, `Total ${money(order.total, order.currency)}`),
-          el('a', {
-            class: 'btn',
-            href: `/admin/?print=${encodeURIComponent(order.id)}`,
-            target: '_blank',
-            rel: 'noopener',
-          }, 'Kitchen print view')
-        ),
-        statuses
       );
+    }
+
+    async function copyOrderInfo(order, button) {
+      const text = [
+        `Order #${order.reference}`,
+        `Status: ${ORDER_STATUS_LABELS[order.status] || order.status}`,
+        `Placed: ${formatOrderDate(order.createdAt)}`,
+        `Collection: ${formatOrderDate(order.requestedAt)}`,
+        `Customer: ${order.name}`,
+        `Phone: ${order.phone}`,
+        'Items:',
+        ...order.items.map(item => `  ${item.quantity} × ${item.name} — ${money(item.price, order.currency)}`),
+        `Total: ${money(order.total, order.currency)}`,
+        order.note ? `Note: ${order.note}` : '',
+      ].filter(Boolean).join('\n');
+
+      const originalLabel = button.textContent;
+      button.disabled = true;
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = 'Copied!';
+        setTimeout(() => {
+          if (button.isConnected) {
+            button.textContent = originalLabel;
+            button.disabled = false;
+          }
+        }, 1800);
+      } catch (err) {
+        console.error('Could not copy order details:', err);
+        button.disabled = false;
+        setStatus('Copy failed. Check clipboard permission.', true);
+      }
     }
 
     function drawOrders() {
@@ -611,44 +657,6 @@
       }
     }
 
-    async function renderPrintOrder(id) {
-      document.querySelector('.bar').hidden = true;
-      adminTabs.hidden = true;
-      app.hidden = true;
-      ordersApp.hidden = true;
-      printApp.hidden = false;
-      try {
-        const response = await fetch(`/api/admin/orders/${encodeURIComponent(id)}`);
-        if (response.status === 401) {
-          document.querySelector('.bar').hidden = false;
-          app.hidden = false;
-          printApp.hidden = true;
-          showLogin('Sign in to print this order');
-          return;
-        }
-        const order = await response.json();
-        if (!response.ok) throw new Error(order.error || 'Could not load order');
-        document.title = `Order ${order.reference} | Kitchen`;
-        printApp.replaceChildren(...[
-          el('header', { class: 'print-heading' }, el('h1', {}, `Order ${order.reference}`), el('p', {}, 'Kitchen collection order')),
-          el('p', {}, el('strong', {}, 'Placed: '), formatOrderDate(order.createdAt)),
-          el('p', {}, el('strong', {}, 'Collection: '), formatOrderDate(order.requestedAt)),
-          el('p', {}, el('strong', {}, 'Customer: '), order.name),
-          el('p', {}, el('strong', {}, 'Phone: '), order.phone),
-          el('h2', {}, 'Items'),
-          el('ul', { class: 'order-items print-items' }, ...order.items.map(item =>
-            el('li', {}, `${item.quantity} × ${item.name} — ${money(item.price, order.currency)}`)
-          )),
-          order.note ? el('p', {}, el('strong', {}, 'Note: '), order.note) : null,
-          el('h2', { class: 'print-total' }, `Total ${money(order.total, order.currency)}`),
-          el('p', {}, `Status: ${ORDER_STATUS_LABELS[order.status] || order.status}`)
-        ].filter(Boolean));
-        setTimeout(() => window.print(), 150);
-      } catch (err) {
-        printApp.replaceChildren(el('p', { class: 'status err', role: 'alert' }, err.message));
-      }
-    }
-
     // =========================================================
     // Loading and saving
     // =========================================================
@@ -683,7 +691,7 @@
           });
           dirty = false;
           adminTabs.hidden = false;
-          showPanel('menu');
+          showPanel('orders');
           draw();
         })
         .catch(() => setStatus('Could not load the menu. Refresh the page.', true));
@@ -849,15 +857,10 @@
 
     saveBtn.before(signOutBtn);
 
-    // On page load: if we already have a valid session, go straight to the editor.
-    const printId = new URLSearchParams(location.search).get('print');
-    if (printId) {
-      renderPrintOrder(printId);
-    } else {
-      fetch('/api/session')
-        .then(response => response.ok ? loadMenu() : showLogin())
-        .catch(() => showLogin('Could not reach the server'));
-    }
+    // On page load: if we already have a valid session, go straight to Orders.
+    fetch('/api/session')
+      .then(response => response.ok ? loadMenu() : showLogin())
+      .catch(() => showLogin('Could not reach the server'));
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/service-worker.js').catch(err => console.error('Could not register the app for offline access:', err));
