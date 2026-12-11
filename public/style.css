@@ -129,12 +129,38 @@ header.top::after{
 .contact h2{text-transform:uppercase;letter-spacing:.04em;font-size:1.5rem;margin-bottom:8px}
 .contact p{margin:0 auto 18px;max-width:52ch}
 .contact .actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
-.contact .actions a{
+.contact .actions a,.contact .actions .order-cta{
   display:inline-flex;gap:8px;align-items:center;padding:12px 22px;border-radius:99px;
   background:var(--accent);color:var(--char);font:700 .85rem 'Montserrat',system-ui,sans-serif;
   text-transform:uppercase;letter-spacing:.06em;text-decoration:none;border:2px solid var(--accent);transition:background .15s,color .15s
 }
-.contact .actions a:hover,.contact .actions a:focus-visible{background:var(--char);border-color:var(--char);color:var(--primary)}
+.contact .actions a:hover,.contact .actions a:focus-visible,.contact .actions .order-cta:hover,.contact .actions .order-cta:focus-visible{background:var(--char);border-color:var(--char);color:var(--primary)}
+
+/* ---------- Customer collection orders ---------- */
+.order-panel{max-width:760px;margin:42px auto;padding:24px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 26px rgba(31,31,31,.06);scroll-margin-top:20px}
+.order-panel[hidden]{display:none}
+.order-panel h2{font-size:1.45rem}
+.order-panel h3{font-size:1rem}
+.order-panel-heading{display:flex;gap:16px;justify-content:space-between;align-items:flex-start}
+.cart-list{margin-top:16px;border-top:1px solid var(--line)}
+.cart-row{display:flex;gap:14px;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.cart-row>div:first-child{display:grid;gap:2px}
+.cart-price,.cart-unavailable{font-size:.86rem;color:var(--muted)}
+.cart-unavailable{color:var(--danger)}
+.quantity-controls{display:flex;gap:10px;align-items:center}
+.quantity-controls button{min-width:36px;justify-content:center;padding:6px}
+.cart-total{text-align:right;font-size:1.1rem;margin:16px 0}
+.order-form{margin-top:22px;padding-top:20px;border-top:1px solid var(--line)}
+.order-form .hint{max-width:62ch}
+.order-form input[type=datetime-local]{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:var(--r);background:#fff;color:var(--char)}
+.order-form textarea{min-height:76px}
+.order-form button[type=submit]{width:100%;justify-content:center;margin-top:8px;padding:12px}
+.hp-field{position:absolute!important;left:-10000px!important;width:1px;height:1px;overflow:hidden}
+.order-confirmation{padding:12px;text-align:center}
+.order-confirmation h2{margin-bottom:12px}
+.order-confirmation p{margin:8px 0}
+.order-empty{padding:16px;margin:0;color:var(--muted);background:#fff;border-radius:8px}
+.order-add{flex:none;padding:5px 10px;border-radius:99px;font-size:.74rem;line-height:1.2}
 
 /* ---------- Footer ---------- */
 footer.wrap{max-width:960px}
@@ -166,10 +192,13 @@ button.ghost,.btn{background:transparent;color:var(--char);border-color:var(--ch
 button.ghost:hover,.btn:hover{background:var(--accent);border-color:var(--accent);color:var(--char)}
 button.icon-btn{padding:8px}
 input[type=text],input[type=number],input[type=email],input[type=tel],textarea{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r);background:#fff;color:var(--char)}
+input[type=date]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r);background:#fff;color:var(--char)}
 textarea{min-height:90px;resize:vertical}
 input:focus,textarea:focus{outline:3px solid var(--accent);border-color:var(--accent)}
 .bar{position:sticky;top:0;z-index:5;background:var(--primary);border-bottom:3px solid var(--accent);padding:12px 0}
 .bar .wrap{display:flex;gap:16px;align-items:center;justify-content:space-between}
+.bar .wrap h3{white-space:nowrap}
+.bar-actions{display:flex;gap:16px;align-items:center}
 .status{color:var(--char);font-size:.9rem}.status.err{color:var(--danger);font-weight:600}
 .card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:16px;margin:12px 0}
 .field{display:block;margin:10px 0}
@@ -180,6 +209,8 @@ input:focus,textarea:focus{outline:3px solid var(--accent);border-color:var(--ac
 .edit .full{grid-column:1/-1}
 .edit .controls{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .edit .controls .spacer{flex:1}
+.item-id{grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--muted);font-size:.75rem}
+.item-id code{overflow-wrap:anywhere;color:var(--char)}
 .chk{display:flex;gap:6px;align-items:center;font-size:.85rem;white-space:nowrap}
 .cat-head{display:flex;gap:8px;align-items:center;margin-bottom:10px}
 .opts{display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 10px}
@@ -211,3 +242,66 @@ button:disabled{opacity:.5;cursor:not-allowed}
 button:disabled:hover{background:var(--accent);border-color:var(--accent);color:var(--char)}
 button.ghost:disabled:hover{background:transparent;color:var(--char);border-color:var(--char)}
 .bar .status{text-align:right;line-height:1.3}
+
+/* ---------- Admin navigation and orders ---------- */
+.admin-tabs{display:flex;gap:8px;padding-top:12px;padding-bottom:4px}
+.admin-tabs button{background:transparent;border-color:transparent;border-radius:99px;padding:8px 18px}
+.admin-tabs button:hover,.admin-tabs button.active{background:var(--char);border-color:var(--char);color:var(--primary)}
+.orders-title{display:flex;justify-content:space-between;gap:16px;align-items:center;margin:24px 0}
+.orders-title h2{font-size:1.7rem}
+.order-date{display:flex;gap:8px;align-items:end}
+.order-date label{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.order-date input{display:block;margin-top:4px}
+.order-day{margin:28px 0 8px;font-size:1rem;text-transform:uppercase;letter-spacing:.05em}
+.order-card{padding:18px}
+.order-heading{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+.order-heading h3{font-size:1.1rem}
+.order-heading .hint{margin:4px 0 0}
+.order-badge{display:inline-flex;padding:4px 10px;border-radius:99px;background:var(--primary);font-size:.75rem;font-weight:700;white-space:nowrap}
+.status-confirmed{background:#dcecff}
+.status-ready{background:#dff3cb}
+.status-completed{background:#e8e8e8}
+.status-cancelled{background:#f8dddd}
+.order-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 18px;margin:16px 0}
+.order-details p{margin:0}
+.order-items{padding-left:22px;margin:12px 0}
+.order-items li{padding:2px 0}
+.order-note{padding:10px 12px;background:var(--cream);border-radius:6px;white-space:pre-line}
+.order-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
+.order-total{font-family:'Montserrat',system-ui,sans-serif;font-size:1.1rem}
+.order-statuses{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.order-statuses .order-status{padding:6px 10px;font-size:.76rem}
+.order-statuses .order-status.selected{background:var(--char);border-color:var(--char);color:var(--primary)}
+.order-statuses .order-status:disabled{opacity:1;cursor:default}
+.orders-app[hidden],.print-app[hidden],.admin-tabs[hidden]{display:none}
+.print-app{max-width:760px;padding-top:36px}
+.print-heading{padding-bottom:16px;border-bottom:2px solid var(--char);margin-bottom:20px}
+.print-heading h1{font-size:1.8rem}
+.print-heading p{margin:4px 0;color:var(--muted)}
+.print-items{padding:18px 0 18px 28px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.print-items li{font-size:1.15rem;padding:6px 0}
+.print-total{margin-top:24px}
+
+@media(max-width:560px){
+  .order-panel{margin:28px auto;padding:18px 14px}
+  .order-panel-heading,.orders-title{align-items:flex-start;flex-direction:column}
+  .orders-title{gap:8px}
+  .order-date{width:100%;justify-content:space-between}
+  .order-details{grid-template-columns:1fr}
+  .order-footer{align-items:flex-start;flex-direction:column}
+  .order-heading{align-items:flex-start}
+  .order-badge{font-size:.68rem}
+  .cart-row{align-items:flex-start}
+  .row .name{font-size:.94rem}
+  .order-add{padding:5px 8px}
+  .bar .wrap{gap:8px}
+  .bar-actions{gap:6px}
+  .bar-actions button{padding:7px 10px;font-size:.84rem;white-space:nowrap}
+  .bar .wrap h3{font-size:1rem}
+}
+
+@media print{
+  body>*:not(#print-app){display:none!important}
+  #print-app{display:block!important;max-width:none;padding:0}
+  .print-app{color:#000}
+}

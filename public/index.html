@@ -26,6 +26,7 @@
     <p class="note">Loading menu…</p>
   </main>
 
+  <section class="wrap order-panel" id="order-panel" hidden></section>
   <div class="wrap contact" id="contact"></div>
 
   <footer class="wrap">
@@ -36,6 +37,162 @@
   <script src="/app.js"></script>
   <script>
     let currency = 'R';
+    const MAX_CART_QUANTITY = 20;
+    const availableItems = new Map();
+    let cart = readCart();
+
+    function readCart() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('tasty-foods-cart') || '[]');
+        if (!Array.isArray(saved)) return new Map();
+        return new Map(saved.filter(row =>
+          Array.isArray(row) && typeof row[0] === 'string' && /^[0-9a-f-]{36}$/i.test(row[0])
+          && Number.isInteger(row[1]) && row[1] > 0 && row[1] <= MAX_CART_QUANTITY
+        ));
+      } catch {
+        return new Map();
+      }
+    }
+
+    function saveCart() {
+      try { localStorage.setItem('tasty-foods-cart', JSON.stringify([...cart])); }
+      catch (err) { console.error('Could not save the cart in this browser:', err); }
+    }
+
+    function updateCart() {
+      saveCart();
+      document.querySelectorAll('.order-add').forEach(button => {
+        const quantity = cart.get(button.dataset.itemId) || 0;
+        button.textContent = quantity ? `Add · ${quantity}` : 'Add';
+        button.setAttribute('aria-label', quantity ? `Add another, ${quantity} in order` : 'Add to order');
+      });
+      renderOrderPanel();
+    }
+
+    function addToCart(item) {
+      const quantity = cart.get(item.id) || 0;
+      if (quantity >= MAX_CART_QUANTITY) return;
+      cart.set(item.id, quantity + 1);
+      updateCart();
+    }
+
+    function changeQuantity(id, amount) {
+      const quantity = (cart.get(id) || 0) + amount;
+      if (quantity <= 0) cart.delete(id);
+      else if (quantity <= MAX_CART_QUANTITY) cart.set(id, quantity);
+      updateCart();
+    }
+
+    function minimumCollectionValue() {
+      const date = new Date(Date.now() + 24 * 3600e3 + 60 * 1000);
+      const pad = value => String(value).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    function renderOrderPanel() {
+      const panel = document.getElementById('order-panel');
+      const rows = [...cart].map(([id, quantity]) => {
+        const item = availableItems.get(id);
+        return { item: item && !item.soldOut && item.price != null ? item : null, id, quantity };
+      });
+      const unavailable = rows.some(row => !row.item || row.item.hidden || row.item.soldOut || row.item.price == null);
+      const total = rows.reduce((sum, row) => sum + (row.item ? row.item.price * row.quantity : 0), 0);
+
+      if (!rows.length) {
+        panel.hidden = true;
+        panel.replaceChildren();
+        return;
+      }
+
+      panel.hidden = false;
+      const cartRows = rows.map(({ item, id, quantity }) => el('div', { class: 'cart-row' },
+        el('div', {}, el('strong', {}, item ? item.name : 'Menu item unavailable'),
+          item ? el('span', { class: 'cart-price' }, money(item.price, currency)) : el('span', { class: 'cart-unavailable' }, 'No longer available')),
+        el('div', { class: 'quantity-controls', 'aria-label': 'Item quantity' },
+          el('button', { type: 'button', class: 'ghost icon-btn', ariaLabel: 'Remove one', onclick: () => changeQuantity(id, -1) }, '−'),
+          el('span', { 'aria-live': 'polite' }, String(quantity)),
+          el('button', { type: 'button', class: 'ghost icon-btn', ariaLabel: 'Add one', disabled: quantity >= MAX_CART_QUANTITY, onclick: () => changeQuantity(id, 1) }, '+')
+        )
+      ));
+
+      const nameInput = el('input', { type: 'text', name: 'name', required: true, maxLength: 60, autocomplete: 'name' });
+      const phoneInput = el('input', { type: 'tel', name: 'phone', required: true, maxLength: 30, autocomplete: 'tel', inputMode: 'tel' });
+      const dateInput = el('input', { type: 'datetime-local', name: 'requestedAt', required: true, min: minimumCollectionValue() });
+      const noteInput = el('textarea', { name: 'note', maxLength: 500, rows: 3 });
+      const honeyInput = el('input', { type: 'text', name: 'website', tabIndex: -1, autocomplete: 'off', ariaHidden: 'true' });
+      const form = el('form', {
+        class: 'order-form',
+        onsubmit: event => { event.preventDefault(); submitOrder(form); },
+      },
+        el('h3', {}, 'Your details'),
+        el('p', { class: 'hint' }, 'Collection only. Choose a collection time at least 24 hours from now. Payment is in cash on collection.'),
+        el('div', { class: 'hp-field', ariaHidden: 'true' }, el('label', {}, 'Leave this field empty', honeyInput)),
+        el('label', { class: 'field' }, el('span', {}, 'Name'), nameInput),
+        el('label', { class: 'field' }, el('span', {}, 'Phone number'), phoneInput),
+        el('label', { class: 'field' }, el('span', {}, 'Collection date and time'), dateInput),
+        el('label', { class: 'field' }, el('span', {}, 'Note (optional)'), noteInput),
+        el('button', { type: 'submit', disabled: unavailable }, 'Place collection order')
+      );
+
+      panel.replaceChildren(...[
+        el('div', { class: 'order-panel-heading' },
+          el('div', {}, el('h2', {}, 'Your collection order'), el('p', { class: 'hint' }, 'Please check your items before placing the order.')),
+          el('button', { type: 'button', class: 'ghost', onclick: () => { cart.clear(); updateCart(); } }, 'Clear order')
+        ),
+        el('div', { class: 'cart-list' }, ...cartRows),
+        el('p', { class: 'cart-total' }, 'Estimated total: ', el('strong', {}, money(total, currency))),
+        unavailable ? el('p', { class: 'status err', role: 'alert' }, 'One or more items are no longer available. Remove them to continue.') : null,
+        form
+      ].filter(Boolean));
+    }
+
+    async function submitOrder(form) {
+      const formData = new FormData(form);
+      const localDate = formData.get('requestedAt');
+      const dateControl = form.elements.namedItem('requestedAt');
+      dateControl.min = minimumCollectionValue();
+      if (!form.reportValidity()) return;
+      let requestedAt;
+      try { requestedAt = new Date(localDate).toISOString(); }
+      catch { form.reportValidity(); return; }
+      const button = form.querySelector('button[type=submit]');
+      button.disabled = true;
+      button.textContent = 'Sending order…';
+      const status = el('p', { class: 'status', role: 'status' }, 'Sending your order…');
+      form.append(status);
+
+      try {
+        const response = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name: formData.get('name'),
+            phone: formData.get('phone'),
+            fulfillment: 'collection',
+            requestedAt,
+            note: formData.get('note'),
+            website: formData.get('website'),
+            items: [...cart].map(([id, quantity]) => ({ id, quantity })),
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not place your order.');
+        cart.clear();
+        saveCart();
+        document.getElementById('order-panel').replaceChildren(
+          el('div', { class: 'order-confirmation', role: 'status' },
+            el('h2', {}, 'Thank you — your order is in!'),
+            el('p', {}, `Your reference is ${data.reference}. The estimated total is ${money(data.total, data.currency)}.`),
+            el('p', {}, 'We will confirm your collection by phone or WhatsApp. Payment is in cash on collection.')
+          )
+        );
+      } catch (err) {
+        status.className = 'status err';
+        status.textContent = err.message;
+        button.disabled = false;
+        button.textContent = 'Place collection order';
+      }
+    }
 
     // One photo per section (chosen by the owner in the editor).
     function sectionPhoto(imageId, title) {
@@ -55,7 +212,14 @@
           item.soldOut ? el('span', { class: 'tag' }, 'Sold out') : null
         ),
         el('span', { class: 'dots' }),
-        ...priceBits
+        ...priceBits,
+        item.price != null && !item.soldOut
+          ? (() => {
+            const button = el('button', { type: 'button', class: 'order-add', onclick: () => addToCart(item) }, 'Add');
+            button.dataset.itemId = item.id;
+            return button;
+          })()
+          : null
       );
     }
 
@@ -90,20 +254,42 @@
     function buildContact(menu) {
       const box = document.getElementById('contact');
       const actions = [];
+      const hasOrderableItems = (menu.sections || []).some(section =>
+        !section.hidden && (section.items || []).some(item => !item.hidden && !item.soldOut && item.price != null)
+      );
       if (menu.whatsapp) actions.push(el('a', { href: 'https://wa.me/' + menu.whatsapp, target: '_blank', rel: 'noopener' }, icon('chat'), 'WhatsApp'));
       if (menu.phone) actions.push(el('a', { href: 'tel:' + menu.phone.replace(/[^+\d]/g, '') }, icon('phone'), 'Call'));
       if (menu.email) actions.push(el('a', { href: 'mailto:' + menu.email }, icon('mail'), 'Email'));
+      if (hasOrderableItems) actions.push(el('button', {
+        type: 'button',
+        class: 'order-cta',
+        onclick: () => {
+          if (!cart.size) {
+            const panel = document.getElementById('order-panel');
+            panel.hidden = false;
+            panel.replaceChildren(el('h2', {}, 'Your collection order'),
+              el('p', { class: 'order-empty' }, 'Your order is empty. Add items from the menu above to get started.'));
+          } else renderOrderPanel();
+          document.getElementById('order-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        },
+      }, icon('plus'), 'Start collection order'));
 
       if (!actions.length && !menu.orderNote) { box.replaceChildren(); return; }
-      box.replaceChildren(
-        el('h2', {}, 'Place an order'),
+      box.replaceChildren(...[
+        el('h2', {}, 'Get in touch'),
         menu.orderNote ? el('p', {}, menu.orderNote) : null,
         actions.length ? el('div', { class: 'actions' }, ...actions) : null
-      );
+      ].filter(Boolean));
     }
 
     function renderMenu(menu) {
       currency = menu.currency || '';
+      availableItems.clear();
+      (menu.sections || []).forEach(section => {
+        if (!section.hidden) (section.items || []).forEach(item => {
+          if (!item.hidden) availableItems.set(item.id, item);
+        });
+      });
       const name = menu.siteName || 'Menu';
 
       document.title = name + ' | Menu';
@@ -124,6 +310,7 @@
       );
       buildTabs(sections);
       buildContact(menu);
+      updateCart();
     }
 
     fetch('/api/menu')

@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#ffde29">
   <title>Menu editor</title>
+  <link rel="manifest" href="/admin.webmanifest">
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -13,14 +15,21 @@
   <div class="bar">
     <div class="wrap">
       <h3>Menu editor</h3>
-      <div style="display:flex;gap:16px;align-items:center">
+      <div class="bar-actions">
         <span class="status" id="status"></span>
         <button id="save"></button>
       </div>
     </div>
   </div>
 
+  <nav class="admin-tabs wrap" id="admin-tabs" aria-label="Admin pages" hidden>
+    <button type="button" class="active" data-panel="menu">Menu</button>
+    <button type="button" data-panel="orders">Orders</button>
+  </nav>
+
   <main class="wrap" id="app" style="padding-bottom:80px"></main>
+  <main class="wrap orders-app" id="orders-app" style="padding-bottom:80px" hidden></main>
+  <main class="wrap print-app" id="print-app" hidden></main>
 
   <script src="/app.js"></script>
   <script>
@@ -34,6 +43,7 @@
       name: 60, sectionNote: 200, unit: 40, description: 200, password: 256,
       maxPrice: 1000000,
       sections: 40, items: 100,
+      orderName: 60, orderPhone: 30, orderNote: 500, orderItems: 100,
       photoInputMB: 15,          // biggest photo we'll even try to open
       photoMinWidth: 100,        // smaller than this looks blurry on the menu
       photoMaxBytes: 550 * 1024, // after shrinking (server allows 600 KB)
@@ -50,8 +60,15 @@
     let dirty = false;
 
     const app      = document.getElementById('app');
+    const ordersApp = document.getElementById('orders-app');
+    const printApp = document.getElementById('print-app');
+    const adminTabs = document.getElementById('admin-tabs');
     const statusEl = document.getElementById('status');
     const saveBtn  = document.getElementById('save');
+    let orderPoll;
+    let ordersLoading = false;
+    let currentOrders = [];
+    let selectedOrderDay = new Date().toISOString().slice(0, 10);
 
     saveBtn.append(icon('save'), 'Save changes');
 
@@ -333,7 +350,7 @@
           field('Currency symbol', textInput(menu, 'currency', 'R', { max: LIMIT.currency }), 'Shown before every price, e.g. R, $, £. Leave blank for none.')
         ),
         el('h2', { style: 'margin-top:28px' }, 'Ordering & contact'),
-        el('p', { class: 'hint' }, 'Fill in any of these and a "Place an order" section appears at the bottom of the menu. Leave all blank to hide it.'),
+        el('p', { class: 'hint' }, 'Customers can order priced items for collection from the public menu, at least 24 hours ahead, and pay in cash on collection. The contact links and note below are optional.'),
         el('div', { class: 'card' },
           field('Ordering note', textInput(menu, 'orderNote', 'e.g. Orders need 48 hours notice', { max: LIMIT.orderNote })),
           el('div', { class: 'grid2' },
@@ -358,6 +375,7 @@
     // One item row inside a section.
     function itemRow(section, item, index) {
       return el('div', { class: 'edit' },
+        el('div', { class: 'item-id' }, el('span', {}, 'Stable item ID'), el('code', {}, item.id)),
         textInput(item, 'name', 'Item name', nameRules),
         numberInput(item, 'price', 'Price'),
         textInput(item, 'unit', 'e.g. serves 10', { max: LIMIT.unit }),
@@ -392,7 +410,7 @@
         ),
         photoPicker(section, 'image'),
         ...section.items.map((item, i) => itemRow(section, item, i)),
-        addButton('Add item', () => section.items.push({ name: '', price: null, unit: '', description: '', soldOut: false, hidden: false }),
+        addButton('Add item', () => section.items.push({ id: crypto.randomUUID(), name: '', price: null, unit: '', description: '', soldOut: false, hidden: false }),
           section.items.length >= LIMIT.items ? `Maximum of ${LIMIT.items} items per section` : '', 'add-item')
       );
     }
@@ -407,6 +425,228 @@
           () => menu.sections.push({ name: 'New section', note: '', image: '', featured: false, hidden: false, items: [] }),
           menu.sections.length >= LIMIT.sections ? `Maximum of ${LIMIT.sections} sections` : '')
       );
+    }
+
+    function showPanel(panel) {
+      app.hidden = panel !== 'menu';
+      ordersApp.hidden = panel !== 'orders';
+      printApp.hidden = true;
+      adminTabs.hidden = false;
+      adminTabs.querySelectorAll('button').forEach(button => {
+        button.classList.toggle('active', button.dataset.panel === panel);
+      });
+
+      if (panel === 'orders') {
+        drawOrders();
+        loadOrders();
+        if (!orderPoll) orderPoll = setInterval(() => {
+          if (!ordersApp.hidden) loadOrders();
+        }, 45000);
+      } else if (orderPoll) {
+        clearInterval(orderPoll);
+        orderPoll = null;
+      }
+    }
+
+    adminTabs.addEventListener('click', event => {
+      const button = event.target.closest('button[data-panel]');
+      if (button) showPanel(button.dataset.panel);
+    });
+
+    const ORDER_STATUS_LABELS = {
+      new: 'New',
+      confirmed: 'Confirmed',
+      ready: 'Ready',
+      completed: 'Collected or delivered',
+      cancelled: 'Cancelled',
+    };
+
+    function shiftDay(day, offset) {
+      const date = new Date(`${day}T00:00:00.000Z`);
+      date.setUTCDate(date.getUTCDate() + offset);
+      return date.toISOString().slice(0, 10);
+    }
+
+    function formatOrderDate(value) {
+      return new Date(value).toLocaleString('en-ZA', {
+        weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+        hour: 'numeric', minute: '2-digit',
+      });
+    }
+
+    function formatOrderDay(day) {
+      return new Date(`${day}T12:00:00.000Z`).toLocaleDateString('en-ZA', {
+        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+      });
+    }
+
+    function orderCard(order) {
+      const items = el('ul', { class: 'order-items' },
+        ...order.items.map(item => el('li', {},
+          `${item.quantity} × ${item.name} — ${money(item.price, order.currency)}`
+        ))
+      );
+      const statuses = el('div', { class: 'order-statuses', role: 'group', ariaLabel: 'Change order status' },
+        ...Object.entries(ORDER_STATUS_LABELS).map(([status, label]) => el('button', {
+          type: 'button',
+          class: 'order-status' + (order.status === status ? ' selected' : ''),
+          ariaPressed: order.status === status,
+          disabled: order.status === status,
+          onclick: () => changeOrderStatus(order.id, status),
+        }, label))
+      );
+      const phone = order.phone.replace(/[^+0-9]/g, '');
+      return el('article', { class: 'card order-card' },
+        el('div', { class: 'order-heading' },
+          el('div', {}, el('h3', {}, `Order ${order.reference}`), el('p', { class: 'hint' }, `Placed ${formatOrderDate(order.createdAt)}`)),
+          el('span', { class: `order-badge status-${order.status}` }, ORDER_STATUS_LABELS[order.status] || order.status)
+        ),
+        el('div', { class: 'order-details' },
+          el('p', {}, el('strong', {}, 'Customer: '), order.name),
+          el('p', {}, el('strong', {}, 'Phone: '), el('a', { href: `tel:${phone}` }, order.phone)),
+          el('p', {}, el('strong', {}, 'Collection: '), formatOrderDate(order.requestedAt))
+        ),
+        items,
+        order.note ? el('p', { class: 'order-note' }, el('strong', {}, 'Note: '), order.note) : null,
+        el('div', { class: 'order-footer' },
+          el('strong', { class: 'order-total' }, `Total ${money(order.total, order.currency)}`),
+          el('a', {
+            class: 'btn',
+            href: `/admin/?print=${encodeURIComponent(order.id)}`,
+            target: '_blank',
+            rel: 'noopener',
+          }, 'Kitchen print view')
+        ),
+        statuses
+      );
+    }
+
+    function drawOrders() {
+      if (ordersApp.hidden) return;
+      const today = new Date().toISOString().slice(0, 10);
+      const dateInput = el('input', {
+        type: 'date',
+        value: selectedOrderDay,
+        max: today,
+        ariaLabel: 'Order date',
+        onchange: event => {
+          selectedOrderDay = event.target.value || new Date().toISOString().slice(0, 10);
+          event.target.value = selectedOrderDay;
+          loadOrders();
+        },
+      });
+      const list = el('div', { id: 'orders-list', 'aria-live': 'polite' }, el('p', { class: 'hint' }, 'Loading orders…'));
+      ordersApp.replaceChildren(
+        el('div', { class: 'orders-title' },
+          el('div', {}, el('h2', {}, 'Orders'), el('p', { class: 'hint' }, 'New orders appear here automatically every 45 seconds.')),
+          el('div', { class: 'order-date' }, el('label', {}, 'Show date', dateInput),
+            el('button', { type: 'button', class: 'ghost', onclick: () => loadOrders() }, 'Refresh'))
+        ),
+        list
+      );
+    }
+
+    async function loadOrders() {
+      if (ordersApp.hidden || ordersLoading) return;
+      ordersLoading = true;
+      const dateInput = ordersApp.querySelector('input[type=date]');
+      const list = document.getElementById('orders-list');
+      if (!dateInput || !list) { ordersLoading = false; return; }
+      const selectedDay = dateInput.value || selectedOrderDay;
+      selectedOrderDay = selectedDay;
+      list.replaceChildren(el('p', { class: 'hint' }, 'Loading orders…'));
+
+      try {
+        const days = Array.from({ length: 7 }, (_, index) => shiftDay(selectedDay, -index));
+        const responses = await Promise.all(days.map(day => fetch(`/api/admin/orders?day=${day}`)));
+        const unauthorized = responses.find(response => response.status === 401);
+        if (unauthorized) { showLogin('Please sign in again'); return; }
+        const failed = responses.find(response => !response.ok);
+        if (failed) throw new Error(`Could not load orders (error ${failed.status})`);
+        const groups = await Promise.all(responses.map(response => response.json()));
+        currentOrders = groups.flatMap(group => group.orders);
+
+        list.replaceChildren(...groups.flatMap((group, index) => {
+          if (!group.orders.length) return [];
+          const day = days[index];
+          const heading = el('h3', { class: 'order-day' },
+            day === new Date().toISOString().slice(0, 10) ? 'Today' : formatOrderDay(day)
+          );
+          return [heading, ...group.orders.map(orderCard)];
+        }));
+        if (!currentOrders.length) list.replaceChildren(el('p', { class: 'card order-empty' }, 'No orders for these dates yet.'));
+      } catch (err) {
+        list.replaceChildren(el('p', { class: 'status err', role: 'alert' }, err.message));
+      } finally {
+        ordersLoading = false;
+      }
+    }
+
+    async function changeOrderStatus(id, status) {
+      try {
+        const response = await fetch(`/api/admin/orders/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ status }),
+        });
+        if (response.status === 401) { showLogin('Please sign in again'); return; }
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not update order');
+        const order = currentOrders.find(entry => entry.id === id);
+        if (order) order.status = status;
+        const list = document.getElementById('orders-list');
+        const dateInput = ordersApp.querySelector('input[type=date]');
+        if (list && dateInput) {
+          const day = dateInput.value;
+          const groups = Array.from({ length: 7 }, (_, index) => currentOrders.filter(entry =>
+            entry.createdAt.slice(0, 10) === shiftDay(day, -index)
+          ));
+          list.replaceChildren(...groups.flatMap((orders, index) => orders.length
+            ? [el('h3', { class: 'order-day' }, index === 0 && day === new Date().toISOString().slice(0, 10)
+              ? 'Today' : formatOrderDay(shiftDay(day, -index))), ...orders.map(orderCard)]
+            : []));
+        }
+      } catch (err) {
+        setStatus(err.message, true);
+      }
+    }
+
+    async function renderPrintOrder(id) {
+      document.querySelector('.bar').hidden = true;
+      adminTabs.hidden = true;
+      app.hidden = true;
+      ordersApp.hidden = true;
+      printApp.hidden = false;
+      try {
+        const response = await fetch(`/api/admin/orders/${encodeURIComponent(id)}`);
+        if (response.status === 401) {
+          document.querySelector('.bar').hidden = false;
+          app.hidden = false;
+          printApp.hidden = true;
+          showLogin('Sign in to print this order');
+          return;
+        }
+        const order = await response.json();
+        if (!response.ok) throw new Error(order.error || 'Could not load order');
+        document.title = `Order ${order.reference} | Kitchen`;
+        printApp.replaceChildren(...[
+          el('header', { class: 'print-heading' }, el('h1', {}, `Order ${order.reference}`), el('p', {}, 'Kitchen collection order')),
+          el('p', {}, el('strong', {}, 'Placed: '), formatOrderDate(order.createdAt)),
+          el('p', {}, el('strong', {}, 'Collection: '), formatOrderDate(order.requestedAt)),
+          el('p', {}, el('strong', {}, 'Customer: '), order.name),
+          el('p', {}, el('strong', {}, 'Phone: '), order.phone),
+          el('h2', {}, 'Items'),
+          el('ul', { class: 'order-items print-items' }, ...order.items.map(item =>
+            el('li', {}, `${item.quantity} × ${item.name} — ${money(item.price, order.currency)}`)
+          )),
+          order.note ? el('p', {}, el('strong', {}, 'Note: '), order.note) : null,
+          el('h2', { class: 'print-total' }, `Total ${money(order.total, order.currency)}`),
+          el('p', {}, `Status: ${ORDER_STATUS_LABELS[order.status] || order.status}`)
+        ].filter(Boolean));
+        setTimeout(() => window.print(), 150);
+      } catch (err) {
+        printApp.replaceChildren(el('p', { class: 'status err', role: 'alert' }, err.message));
+      }
     }
 
     // =========================================================
@@ -435,9 +675,15 @@
             section.note ??= '';
             section.image ??= '';
             section.items ??= [];
-            section.items.forEach(item => { item.unit ??= ''; item.description ??= ''; });
+            section.items.forEach((item, index) => {
+              item.id ??= `00000000-0000-4000-8000-${(menu.sections.indexOf(section)).toString(16).padStart(6, '0')}${index.toString(16).padStart(6, '0')}`;
+              item.unit ??= '';
+              item.description ??= '';
+            });
           });
           dirty = false;
+          adminTabs.hidden = false;
+          showPanel('menu');
           draw();
         })
         .catch(() => setStatus('Could not load the menu. Refresh the page.', true));
@@ -493,6 +739,10 @@
     // =========================================================
 
     function showLogin(message) {
+      adminTabs.hidden = true;
+      ordersApp.hidden = true;
+      app.hidden = false;
+      if (orderPoll) { clearInterval(orderPoll); orderPoll = null; }
       saveBtn.style.display = 'none';
       signOutBtn.style.display = 'none';
       setStatus('');
@@ -600,9 +850,18 @@
     saveBtn.before(signOutBtn);
 
     // On page load: if we already have a valid session, go straight to the editor.
-    fetch('/api/session')
-      .then(response => response.ok ? loadMenu() : showLogin())
-      .catch(() => showLogin('Could not reach the server'));
+    const printId = new URLSearchParams(location.search).get('print');
+    if (printId) {
+      renderPrintOrder(printId);
+    } else {
+      fetch('/api/session')
+        .then(response => response.ok ? loadMenu() : showLogin())
+        .catch(() => showLogin('Could not reach the server'));
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/service-worker.js').catch(err => console.error('Could not register the app for offline access:', err));
+    }
   </script>
 </body>
 </html>

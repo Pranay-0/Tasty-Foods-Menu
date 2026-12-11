@@ -1,6 +1,6 @@
 # Home Catering Menu
 
-A free-to-run menu website with a password-protected admin editor, built on **Cloudflare Workers + KV**. The owner can edit everything from her phone or laptop: business name, tagline, contact buttons, and any number of menu sections, each with its own photo and items.
+A free-to-run menu website with a password-protected admin editor and collection ordering, built on **Cloudflare Workers + KV**. The owner can edit everything from her phone or laptop, manage orders, and receive Telegram alerts without taking online payments.
 
 * **Public menu:** `https://<worker-name>.<your-subdomain>.workers.dev`
 * **Admin editor:** the same address + `/admin/`
@@ -24,6 +24,9 @@ catering-menu/
     ├── index.html              ← the public menu page
     ├── style.css               ← all colours and styling (public + admin)
     ├── app.js                  ← small helpers shared by both pages
+    ├── admin.webmanifest       ← installable admin app metadata
+    ├── admin-icon.svg          ← home-screen icon
+    ├── service-worker.js       ← caches the admin shell for offline opening
     └── admin/
         └── index.html          ← the admin editor (login + editor)
 ```
@@ -114,11 +117,22 @@ and paste it in.
 
 Secrets take effect immediately. No redeploy needed.
 
-### Step 7: Log in and build the menu
+### Step 7: Set up owner order alerts (optional, recommended)
+
+Create a Telegram bot with Telegram's official **@BotFather**, open a chat with that bot, and get the chat ID for the owner. Set both values as Worker secrets (never add them to source code):
+
+```
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_CHAT_ID
+```
+
+The notification contains only the order reference and total; customer details stay in the password-protected Orders tab. Orders are still saved if Telegram is unavailable or not configured. Without these secrets, new-order alerts will not be sent.
+
+### Step 8: Log in and build the menu
 
 1. Go to `https://<your-worker-url>/admin/`
 2. Enter the admin password from Step 6a.
-3. Fill in the business details, add sections and items, then press **Save changes**. The public menu updates instantly.
+3. Fill in the business details, add sections and items, then press **Save changes**. The public menu updates instantly. Each menu item has a stable ID; existing items receive IDs automatically when the editor loads them.
 
 You're live. Send mum the `/admin/` link and the password (through a different channel to the link, ideally).
 
@@ -129,7 +143,7 @@ You're live. Send mum the `/admin/` link and the password (through a different c
 | Feature | How it works |
 |---|---|
 | **Business details** | Name, tagline, optional "About" paragraph and currency symbol (R, $, £...). |
-| **Ordering & contact** | Fill in any of WhatsApp, phone, email and an ordering note, and a "Place an order" band with tap-to-contact buttons appears at the bottom of the menu. Leave them all blank to hide it. |
+| **Ordering & contact** | Fill in WhatsApp, phone, email or an ordering note to show optional contact links in the "Get in touch" band. Customers can also order priced menu items directly through the cart. |
 | **Sections** | Add as many as you want (Platters, Desserts, Party packs...). Reorder with the ▲ ▼ arrows. |
 | **Feature this section** | Shows that section as a full-width coloured band. Great for specials or seasonal menus. |
 | **Hide whole section** | Keeps it saved in the editor but removes it from the public menu. |
@@ -137,17 +151,26 @@ You're live. Send mum the `/admin/` link and the password (through a different c
 | **Items** | Name, optional price, optional price note (e.g. "serves 10", "per dozen"), optional description. Leave the price blank for "ask for a quote". |
 | **Sold out** | Shows the item crossed out with a "Sold out" tag. |
 | **Hide from menu** | Removes the item from the public menu (the server never sends hidden items to the public). |
+| **Customer orders** | Customers add priced items to a cart, select a collection time at least 24 hours ahead, and submit their name, phone and optional note. The site does not take payment. |
+| **Orders** | Review today's and recent orders, update each status, call the customer, or open a kitchen print view. The list refreshes every 45 seconds while open. |
 
 Empty rows are quietly dropped when you save. The page warns you if you try to leave with unsaved changes.
+
+Customers can order priced, visible, in-stock items for collection only. Collection must be at least 24 hours ahead; the site accepts cash on collection and does not take payments. Orders are kept in KV for 90 days, then a daily Cloudflare Cron Trigger deletes them automatically.
+
+To install the owner page on a phone, open `/admin/` in the phone's browser and choose **Add to Home Screen** or **Install app** from the browser menu. The offline shell can open without a network connection; order data and menu editing still require a connection.
 
 ---
 
 ## 5. Security notes
 
 * **Rate limiting:** after **5 wrong passwords within 15 minutes** from the same visitor (by IP address), login is blocked for 15 minutes.
-* **Login session** lasts 8 hours, is stored in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie, and is signed with `SESSION_SECRET`.
+* **Login session** lasts 30 days, is stored in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie, and is signed with `SESSION_SECRET`.
 * All admin API routes (`/api/admin/*`) check the session on the server. The password is never sent anywhere except the login request.
 * The server re-validates everything that is saved (lengths, prices, photo type) so a tampered request can't store bad data.
+* Order requests contain item IDs and quantities only. The Worker looks up current prices and rejects hidden, sold-out, or unavailable items before saving a name/price snapshot.
+* Public order submissions have a per-IP rate limit, a honeypot, a request-size limit, and server-side field validation.
+* Customer names and phone numbers are personal information. Only the fields needed to prepare and confirm the order are stored, and orders are automatically deleted after 90 days. The business owner remains responsible for handling this information appropriately under POPIA.
 * Anyone who knows the `/admin/` address will see the login screen, but can't do anything without the password.
 * **Photos you remove** from a section are deleted from storage the next time you save.
 
@@ -213,5 +236,5 @@ All colours are at the top of `public/style.css`:
 
 * `public/` is served directly by Cloudflare as static files (free and fast).
 * Only requests starting with `/api/` run `src/worker.js` (`run_worker_first` in `wrangler.jsonc`).
-* The whole menu is one JSON document stored under the key `menu` in KV. Photos are stored under `img:<id>`. Failed-login counters are stored under `fail:<ip>` and expire on their own.
+* The whole menu is one JSON document stored under the key `menu` in KV. Photos are stored under `img:<id>`. Orders have separate date-prefixed keys in the same KV namespace; failed-login and order rate-limit counters expire on their own.
 * KV is eventually consistent, so after saving, a visitor in another part of the world may see the old menu for up to about a minute.

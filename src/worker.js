@@ -1,15 +1,19 @@
 // =============================================================
 // Catering menu API (Cloudflare Worker)
-//   GET  /api/menu          public  - the menu JSON (hidden things removed)
-//   GET  /api/img/<id>      public  - a menu photo
-//   POST /api/login         owner password -> session cookie
+//   GET  /api/menu                 public  - the menu JSON (hidden things removed)
+//   POST /api/orders               public  - place a collection order
+//   GET  /api/img/<id>             public  - a menu photo
+//   POST /api/login                owner password -> session cookie
 //   POST /api/logout
-//   GET  /api/session       is the cookie valid?
-//   GET  /api/admin/menu    owner only - the FULL menu (including hidden things)
-//   PUT  /api/admin/menu    owner only - save the menu
-//   POST /api/admin/upload  owner only - upload a photo (JPEG)
+//   GET  /api/session              is the cookie valid?
+//   GET  /api/admin/menu           owner only - the FULL menu
+//   PUT  /api/admin/menu           owner only - save the menu
+//   GET  /api/admin/orders?day=... owner only - list a day's orders
+//   GET/PUT /api/admin/orders/<id> owner only - read/update an order
+//   POST /api/admin/upload         owner only - upload a photo (JPEG)
 //
-// Secrets (never put these in code): ADMIN_PASSWORD, SESSION_SECRET
+// Secrets (never put these in code): ADMIN_PASSWORD, SESSION_SECRET,
+//   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 // Storage: one KV namespace bound as MENU (see wrangler.jsonc)
 // =============================================================
 
@@ -32,7 +36,7 @@ const DEFAULT_MENU = {
       featured: false,
       hidden: false,
       items: [
-        { name: 'Sample platter', price: 250, unit: 'serves 10', description: 'Edit or delete me.', soldOut: false, hidden: false },
+        { id: '00000000-0000-4000-8000-000000000000', name: 'Sample platter', price: 250, unit: 'serves 10', description: 'Edit or delete me.', soldOut: false, hidden: false },
       ],
     },
   ],
@@ -40,8 +44,13 @@ const DEFAULT_MENU = {
 
 const MAX_PHOTO_BYTES = 600 * 1024;
 const IMAGE_ID_PATTERN = /^[0-9a-f-]{36}$/;
+const ITEM_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const FAIL_LIMIT = 5;          // wrong passwords allowed...
 const FAIL_WINDOW_SECONDS = 900; // ...per 15 minutes, per visitor
+const ORDER_LIMIT = 5;
+const ORDER_WINDOW_SECONDS = 900;
+const ORDER_RETENTION_DAYS = 90;
+const ORDER_STATUSES = new Set(['new', 'confirmed', 'ready', 'completed', 'cancelled']);
 
 // ---------- Response helpers ----------
 
@@ -53,7 +62,7 @@ function json(body, status = 200, extraHeaders = {}) {
 }
 
 function sessionCookie(value) {
-  const maxAge = value ? 8 * 3600 : 0;
+  const maxAge = value ? 30 * 24 * 3600 : 0;
   return `session=${value}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
 }
 
@@ -91,7 +100,9 @@ const LIMITS = {
   name: 60, sectionNote: 200, unit: 40, description: 200,
   maxPrice: 1000000,
   sections: 40, itemsPerSection: 100,
-  menuBytes: 512 * 1024, loginBytes: 2048, password: 256,
+  menuBytes: 512 * 1024, loginBytes: 2048, orderBytes: 16 * 1024,
+  orderName: 60, orderPhone: 30, customerOrderNote: 500, orderItems: 100,
+  orderQuantity: 20, password: 256,
 };
 
 class InputError extends Error {
@@ -177,11 +188,17 @@ function readEmail(value) {
   return text;
 }
 
+// Gives legacy menus deterministic IDs until the owner next saves the menu.
+function legacyItemId(sectionIndex, itemIndex) {
+  return `00000000-0000-4000-8000-${sectionIndex.toString(16).padStart(6, '0')}${itemIndex.toString(16).padStart(6, '0')}`;
+}
+
 // Returns the cleaned menu, or throws an InputError that says exactly what is wrong.
 function validateMenu(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new InputError('Menu data is not valid.');
 
   const seen = new Set();
+  const seenItemIds = new Set();
   const sections = readList(data.sections, 'sections', LIMITS.sections).map((s, i) => {
     const name = readText(s.name, `Section #${i + 1} name`, LIMITS.name, true);
     const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -191,7 +208,14 @@ function validateMenu(data) {
 
     const items = readList(s.items, `items in "${name}"`, LIMITS.itemsPerSection).map((it, j) => {
       const itemName = readText(it.name, `${name}, item #${j + 1} name`, LIMITS.name, true);
+      const id = it.id == null || it.id === '' ? legacyItemId(i, j) : it.id;
+      if (typeof id !== 'string' || !ITEM_ID_PATTERN.test(id)) {
+        throw new InputError(`${name} → "${itemName}": item ID is not valid.`);
+      }
+      if (seenItemIds.has(id.toLowerCase())) throw new InputError(`Item ID "${id}" is used more than once.`);
+      seenItemIds.add(id.toLowerCase());
       return {
+        id,
         name: itemName,
         price: readPrice(it.price, `${name} → "${itemName}"`),
         unit: readText(it.unit, `${name} → "${itemName}" price note`, LIMITS.unit),
@@ -229,10 +253,11 @@ function validateMenu(data) {
 async function readJsonBody(req, maxBytes) {
   const type = (req.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (type !== 'application/json') throw new InputError('Expected JSON data.', 415);
-  if (Number(req.headers.get('content-length')) > maxBytes) throw new InputError('That request is too large.', 413);
+  const contentLength = req.headers.get('content-length');
+  if (contentLength && Number(contentLength) > maxBytes) throw new InputError('That request is too large.', 413);
 
   const raw = await req.text();
-  if (raw.length > maxBytes) throw new InputError('That request is too large.', 413);
+  if (enc.encode(raw).byteLength > maxBytes) throw new InputError('That request is too large.', 413);
   try { return JSON.parse(raw); } catch { throw new InputError('Bad data.'); }
 }
 
@@ -259,14 +284,214 @@ async function loadMenu(env) {
 // Public view: hidden sections and hidden items never leave the server.
 async function getPublicMenu(env) {
   const menu = await loadMenu(env);
-  const sections = (menu.sections || [])
+  const sections = withItemIds(menu).sections
     .filter(s => !s.hidden)
     .map(s => ({ ...s, items: (s.items || []).filter(i => !i.hidden) }));
   return json({ ...menu, sections });
 }
 
 async function getAdminMenu(env) {
-  return json(await loadMenu(env));
+  return json(withItemIds(await loadMenu(env)));
+}
+
+function withItemIds(menu) {
+  return {
+    ...menu,
+    sections: (menu.sections || []).map((section, sectionIndex) => ({
+      ...section,
+      items: (section.items || []).map((item, itemIndex) => ({
+        ...item,
+        id: item.id || legacyItemId(sectionIndex, itemIndex),
+      })),
+    })),
+  };
+}
+
+function orderKey(id) {
+  const match = id.match(/^(\d{4}-\d{2}-\d{2})-([0-9a-f-]{36})$/i);
+  return match && ITEM_ID_PATTERN.test(match[2]) ? `order:${match[1]}:${match[2]}` : '';
+}
+
+function validDay(day) {
+  return typeof day === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(day)
+    && new Date(`${day}T00:00:00.000Z`).toISOString().slice(0, 10) === day;
+}
+
+function parseOrderRequest(body, menu) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new InputError('Order details are not valid.');
+  if (readText(body.website, 'Website', 200)) throw new InputError('That order could not be accepted.');
+
+  const name = readText(body.name, 'Name', LIMITS.orderName, true);
+  const phone = readPhone(body.phone);
+  const phoneDigits = phone.replace(/\D/g, '');
+  if (phoneDigits.length < 7 || phoneDigits.length > 15) throw new InputError('Enter a valid phone number.');
+  const note = readParagraph(body.note, 'Note', LIMITS.customerOrderNote);
+  if (body.fulfillment !== 'collection') throw new InputError('Orders are currently for collection only.');
+
+  if (typeof body.requestedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(body.requestedAt)) {
+    throw new InputError('Choose a valid collection date and time.');
+  }
+  const requestedAt = new Date(body.requestedAt);
+  if (!Number.isFinite(requestedAt.getTime()) || requestedAt.toISOString().slice(0, 19) !== body.requestedAt.slice(0, 19)) {
+    throw new InputError('Choose a valid collection date and time.');
+  }
+  if (requestedAt.getTime() < Date.now() + 24 * 3600e3) {
+    throw new InputError('Collection must be booked at least 24 hours ahead.');
+  }
+
+  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > LIMITS.orderItems) {
+    throw new InputError(`Add between 1 and ${LIMITS.orderItems} menu items.`);
+  }
+
+  const availableItems = new Map();
+  for (const section of menu.sections || []) {
+    if (section.hidden) continue;
+    for (const item of section.items || []) {
+      if (!item.hidden && !item.soldOut && item.price != null && ITEM_ID_PATTERN.test(item.id || '')) {
+        availableItems.set(item.id.toLowerCase(), item);
+      }
+    }
+  }
+
+  const seen = new Set();
+  let totalCents = 0;
+  const items = body.items.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new InputError('One of the selected items is not valid.');
+    const id = row.id;
+    if (typeof id !== 'string' || !ITEM_ID_PATTERN.test(id)) throw new InputError('One of the selected items is not valid.');
+    const item = availableItems.get(id.toLowerCase());
+    if (!item) throw new InputError('A selected item is hidden, sold out, or no longer available. Refresh the menu and try again.');
+    if (seen.has(id.toLowerCase())) throw new InputError('Each menu item can only appear once in the cart.');
+    seen.add(id.toLowerCase());
+    if (!Number.isInteger(row.quantity) || row.quantity < 1 || row.quantity > LIMITS.orderQuantity) {
+      throw new InputError(`Quantity for "${item.name}" must be between 1 and ${LIMITS.orderQuantity}.`);
+    }
+    const priceCents = Math.round(item.price * 100);
+    totalCents += priceCents * row.quantity;
+    return { id: item.id, name: item.name, price: item.price, quantity: row.quantity };
+  });
+  if (!Number.isSafeInteger(totalCents)) throw new InputError('The order total is too large.');
+
+  return { name, phone, note, requestedAt: requestedAt.toISOString(), items, total: totalCents / 100 };
+}
+
+async function consumeOrderLimit(req, env) {
+  const ip = req.headers.get('cf-connecting-ip') || 'unknown';
+  const ipHash = Array.from(await sha256(ip), byte => byte.toString(16).padStart(2, '0')).join('');
+  const key = `order-fail:${ipHash}`;
+  const count = Number(await env.MENU.get(key)) || 0;
+  if (count >= ORDER_LIMIT) throw new InputError('Too many order attempts. Please try again in 15 minutes.', 429);
+  await env.MENU.put(key, String(count + 1), { expirationTtl: ORDER_WINDOW_SECONDS });
+}
+
+async function sendOrderNotification(order, env) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
+    console.error('Order saved, but Telegram is not configured (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required).');
+    return;
+  }
+  const text = `New collection order ${order.reference}\nTotal: ${order.currency}${order.total.toFixed(2)}`;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      console.error(`Telegram notification failed with HTTP ${response.status}.`);
+    }
+  } catch (err) {
+    console.error('Telegram notification request failed:', err);
+  }
+}
+
+async function createOrder(req, env) {
+  await consumeOrderLimit(req, env);
+  const body = await readJsonBody(req, LIMITS.orderBytes);
+  const menu = withItemIds(await loadMenu(env));
+  const details = parseOrderRequest(body, menu);
+  const createdAt = new Date().toISOString();
+  const day = createdAt.slice(0, 10);
+  const id = `${day}-${crypto.randomUUID()}`;
+  const order = {
+    ...details,
+    id,
+    reference: crypto.randomUUID().slice(0, 8).toUpperCase(),
+    createdAt,
+    status: 'new',
+    fulfillment: 'collection',
+    currency: menu.currency || 'R',
+  };
+  const key = orderKey(id);
+  if (!key) throw new Error('Generated order ID was invalid.');
+  await env.MENU.put(key, JSON.stringify(order));
+  await sendOrderNotification(order, env);
+  return json({ ok: true, reference: order.reference, total: order.total, currency: order.currency }, 201);
+}
+
+async function getOrders(req, env) {
+  const day = new URL(req.url).searchParams.get('day');
+  if (!validDay(day)) throw new InputError('Choose a valid order date.');
+  const orders = [];
+  let cursor;
+  do {
+    const page = await env.MENU.list({ prefix: `order:${day}:`, cursor, limit: 1000 });
+    const values = await Promise.all(page.keys.map(async entry => {
+      const raw = await env.MENU.get(entry.name);
+      if (!raw) return null;
+      try { return JSON.parse(raw); }
+      catch (err) { console.error(`Could not read order stored at ${entry.name}:`, err); throw new Error('An order could not be read.'); }
+    }));
+    orders.push(...values.filter(Boolean));
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  orders.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return json({ orders });
+}
+
+async function getOrder(id, env) {
+  const key = orderKey(id);
+  if (!key) return json({ error: 'Order not found.' }, 404);
+  const raw = await env.MENU.get(key);
+  if (!raw) return json({ error: 'Order not found.' }, 404);
+  try { return json(JSON.parse(raw)); }
+  catch (err) { console.error(`Could not read order stored at ${key}:`, err); throw new Error('Order could not be read.'); }
+}
+
+async function updateOrder(id, req, env) {
+  const key = orderKey(id);
+  if (!key) return json({ error: 'Order not found.' }, 404);
+  const raw = await env.MENU.get(key);
+  if (!raw) return json({ error: 'Order not found.' }, 404);
+  let order;
+  try { order = JSON.parse(raw); }
+  catch (err) { console.error(`Could not read order stored at ${key}:`, err); throw new Error('Order could not be read.'); }
+  const body = await readJsonBody(req, 2048);
+  if (!body || !ORDER_STATUSES.has(body.status)) throw new InputError('Choose a valid order status.');
+  order.status = body.status;
+  order.updatedAt = new Date().toISOString();
+  await env.MENU.put(key, JSON.stringify(order));
+  return json({ ok: true, order });
+}
+
+async function deleteExpiredOrders(env, now = Date.now()) {
+  const cutoff = new Date(now - ORDER_RETENTION_DAYS * 24 * 3600e3).toISOString().slice(0, 10);
+  let cursor;
+  let deleted = 0;
+  do {
+    const page = await env.MENU.list({ prefix: 'order:', cursor, limit: 1000 });
+    const expired = page.keys
+      .filter(entry => {
+        const match = entry.name.match(/^order:(\d{4}-\d{2}-\d{2}):/);
+        return match && match[1] < cutoff;
+      })
+      .map(entry => env.MENU.delete(entry.name));
+    await Promise.all(expired);
+    deleted += expired.length;
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return deleted;
 }
 
 async function getImage(id, env) {
@@ -299,7 +524,7 @@ async function login(req, env) {
   }
 
   await env.MENU.delete(failKey);
-  const expires = String(Date.now() + 8 * 3600e3);
+  const expires = String(Date.now() + 30 * 24 * 3600e3);
   const cookieValue = expires + '.' + await sign(env.SESSION_SECRET, expires);
   return json({ ok: true }, 200, { 'set-cookie': sessionCookie(cookieValue) });
 }
@@ -358,6 +583,15 @@ export default {
       return json({ error: 'Something went wrong. Please try again.' }, 500);
     }
   },
+  async scheduled(_controller, env) {
+    try {
+      const deleted = await deleteExpiredOrders(env);
+      console.log(`Order retention cleanup deleted ${deleted} expired order(s).`);
+    } catch (err) {
+      console.error('Order retention cleanup failed:', err);
+      throw err;
+    }
+  },
 };
 
 async function route(req, env) {
@@ -366,6 +600,7 @@ async function route(req, env) {
 
   // Public routes (no login needed)
   if (path === '/api/menu' && method === 'GET') return getPublicMenu(env);
+  if (path === '/api/orders' && method === 'POST') return createOrder(req, env);
 
   const imageMatch = path.match(/^\/api\/img\/([0-9a-f-]{36})$/);
   if (imageMatch && method === 'GET') return getImage(imageMatch[1], env);
@@ -388,6 +623,11 @@ async function route(req, env) {
     if (path === '/api/admin/menu' && method === 'GET') return getAdminMenu(env);
     if (path === '/api/admin/menu' && method === 'PUT') return saveMenu(req, env);
     if (path === '/api/admin/upload' && method === 'POST') return uploadPhoto(req, env);
+    if (path === '/api/admin/orders' && method === 'GET') return getOrders(req, env);
+
+    const orderMatch = path.match(/^\/api\/admin\/orders\/(\d{4}-\d{2}-\d{2}-[0-9a-f-]{36})$/i);
+    if (orderMatch && method === 'GET') return getOrder(orderMatch[1], env);
+    if (orderMatch && method === 'PUT') return updateOrder(orderMatch[1], req, env);
   }
 
   return json({ error: 'Not found' }, 404);

@@ -1,0 +1,17 @@
+{
+  "name": "Tasty Foods Orders",
+  "short_name": "Tasty Foods",
+  "start_url": "/admin/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fffbea",
+  "theme_color": "#ffde29",
+  "icons": [
+    {
+      "src": "/admin-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
